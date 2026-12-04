@@ -6,7 +6,7 @@ import uuid
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
-
+from datetime import datetime, timezone
 from skilltest.adapters.base import AgentTask, AgentResult
 from skilltest.task_loader import BenchmarkTask
 
@@ -154,6 +154,7 @@ def run_task(
 
     runs_dir = Path(runs_dir)
     run_id = uuid.uuid4().hex
+    started_at = datetime.now(timezone.utc).isoformat()
     model = adapter.model
 
     run_directory = runs_dir.resolve() / run_id
@@ -240,6 +241,7 @@ def run_task(
     record = {
         "run_id": run_id,
         "task_id": task.id,
+        "started_at": started_at,
         "provider": provider,
         "model": model,
         "condition": condition,
