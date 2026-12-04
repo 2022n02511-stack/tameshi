@@ -3,7 +3,7 @@ import shutil
 import subprocess
 import sys
 import uuid
-
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -173,6 +173,23 @@ def run_task(
         context_file,
     )
 
+    prompt_hash = hashlib.sha256(
+        prompt.encode("utf-8")
+    ).hexdigest()
+
+    context_hash = (
+        hashlib.sha256(Path(context_file).read_bytes()).hexdigest()
+        if context_file is not None
+        else None
+    )
+
+    # Preserve the exact prompt sent to the agent.
+    prompt_file = run_directory / "prompt.txt"
+    prompt_file.write_text(
+        prompt,
+        encoding="utf-8",
+    )
+
     try:
         agent_result = adapter.run(
             AgentTask(
@@ -231,6 +248,8 @@ def run_task(
             if context_file is not None
             else None
         ),
+        "prompt_hash": prompt_hash,
+        "context_hash": context_hash,
         "agent_success": agent_result.success,
         "evaluation_passed": evaluation_passed,
         "evaluation_skipped": evaluation_skipped,
