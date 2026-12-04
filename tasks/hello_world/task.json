@@ -1,0 +1,9 @@
+
+{
+    "id": "hello_world",
+    "description": "Create a Python greeting function.",
+    "prompt": "Create a file named greeting.py containing a function called greet() that returns the string 'Hello, world!'.",
+    "setup_dir": "setup",
+    "tests_dir": "tests",
+    "timeout_seconds": 30
+}
