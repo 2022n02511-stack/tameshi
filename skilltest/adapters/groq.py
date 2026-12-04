@@ -66,6 +66,16 @@ class GroqAdapter:
 
         self.model = model
 
+    def list_models(self) -> list[str]:
+        """Return active models available through this Groq account."""
+        response = self.client.models.list()
+
+        return sorted(
+            model.id
+            for model in response.data
+            if getattr(model, "active", True) is not False
+        )    
+
     def run(self, task: AgentTask) -> AgentResult:
         started_at = perf_counter()
         tool_call_records = []

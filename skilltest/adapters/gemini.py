@@ -62,6 +62,29 @@ class GeminiAdapter:
         self.model = model
         self.tools = convert_tools_to_gemini()
 
+    
+    
+    def list_models(self) -> list[str]:
+        """Return Gemini models that support content generation."""
+        models = []
+
+        for model in self.client.models.list():
+            supported_actions = (
+                getattr(model, "supported_actions", None) or []
+            )
+
+            if "generateContent" not in supported_actions:
+                continue
+
+            name = getattr(model, "name", None)
+
+            if name:
+                models.append(name.removeprefix("models/"))
+
+        return sorted(set(models))
+
+    
+
     def run(self, task: AgentTask) -> AgentResult:
         started_at = perf_counter()
         tool_call_records = []

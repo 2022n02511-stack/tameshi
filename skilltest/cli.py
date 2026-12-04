@@ -25,6 +25,7 @@ def main():
     parser.add_argument(
         "--model",
         default=None,
+        help="Model ID to use",
     )
 
     parser.add_argument(
@@ -32,10 +33,15 @@ def main():
         default="runs",
     )
 
+    parser.add_argument(
+        "--list-models",
+        action="store_true",
+        help="List available models for the selected provider",
+    )
+
     args = parser.parse_args()
 
-    task = load_task(args.task)
-
+    # Initialize the selected provider.
     if args.provider == "groq":
         adapter = (
             GroqAdapter(model=args.model)
@@ -49,8 +55,41 @@ def main():
             else GeminiAdapter()
         )
 
+        # List models available through the selected provider.
+    if args.list_models:
+        print(f"\nAvailable {args.provider.capitalize()} models:\n")
+
+        for model in adapter.list_models():
+            print(f"  {model}")
+
+        return
+
+    task = load_task(args.task)
+
+    if args.provider == "groq" and args.model:
+        available_models = set(adapter.list_models())
+
+        if args.model not in available_models:
+            parser.error(
+                f"Model '{args.model}' is not available "
+                "through your Groq account. "
+                "Run with --list-models to see available models."
+            )
+    if args.provider == "gemini" and args.model:
+        available_models = set(adapter.list_models())
+
+        if args.model not in available_models:
+            parser.error(
+                f"Model '{args.model}' is not available "
+                "through your Gemini API key or does not support "
+                "generateContent. "
+                "Run with --provider gemini --list-models "
+                "to see available models."
+            )        
+
     print(f"Running task: {task.id}")
     print(f"Provider: {args.provider}")
+    print(f"Model: {adapter.model}")
 
     result = run_task(
         task=task,
@@ -60,13 +99,12 @@ def main():
     )
 
     print("\n========== BENCHMARK RESULT ==========")
-    print(f"Provider:                     {result.provider}")
-    print(f"Model:                        {result.model}")
     print(f"Agent execution successful: {result.agent_success}")
     print(f"Task tests passed:           {result.evaluation_passed}")
+    print(f"Provider:                    {result.provider}")
+    print(f"Model:                       {result.model}")
     print(f"Workspace:                   {result.workspace}")
     print(f"Result file:                 {result.result_file}")
-    
 
     if result.evaluation_error:
         print(f"Evaluation error:            {result.evaluation_error}")
