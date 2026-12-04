@@ -55,14 +55,18 @@ def main():
     result = run_task(
         task=task,
         adapter=adapter,
+        provider=args.provider,
         runs_dir=args.runs_dir,
     )
 
     print("\n========== BENCHMARK RESULT ==========")
+    print(f"Provider:                     {result.provider}")
+    print(f"Model:                        {result.model}")
     print(f"Agent execution successful: {result.agent_success}")
     print(f"Task tests passed:           {result.evaluation_passed}")
     print(f"Workspace:                   {result.workspace}")
     print(f"Result file:                 {result.result_file}")
+    
 
     if result.evaluation_error:
         print(f"Evaluation error:            {result.evaluation_error}")

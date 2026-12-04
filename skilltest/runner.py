@@ -15,6 +15,8 @@ from skilltest.task_loader import BenchmarkTask
 class BenchmarkRunResult:
     run_id: str
     task_id: str
+    provider: str
+    model: str
     agent_success: bool
     evaluation_passed: bool
     agent_result: AgentResult
@@ -99,11 +101,13 @@ def run_evaluator(
 def run_task(
     task: BenchmarkTask,
     adapter,
+    provider: str,
     runs_dir: Path = Path("runs"),
 ) -> BenchmarkRunResult:
 
     runs_dir = Path(runs_dir)
     run_id = uuid.uuid4().hex
+    model = adapter.model
 
     run_directory = runs_dir.resolve() / run_id
     workspace = run_directory / "workspace"
@@ -142,6 +146,8 @@ def run_task(
     result = BenchmarkRunResult(
         run_id=run_id,
         task_id=task.id,
+        provider=provider,
+        model=model,
         agent_success=agent_result.success,
         evaluation_passed=evaluation_passed,
         agent_result=agent_result,
@@ -155,13 +161,15 @@ def run_task(
     record = {
         "run_id": run_id,
         "task_id": task.id,
+        "provider": provider,
+        "model": model,
         "agent_success": agent_result.success,
         "evaluation_passed": evaluation_passed,
         "agent_result": agent_result_to_dict(agent_result),
         "evaluation_output": evaluation_output,
         "evaluation_error": evaluation_error,
         "workspace": str(workspace),
-    }
+}
 
     result_file.write_text(
         json.dumps(record, indent=2),
