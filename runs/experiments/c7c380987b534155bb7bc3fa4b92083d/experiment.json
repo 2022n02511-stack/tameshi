@@ -1,0 +1,113 @@
+{
+  "experiment_id": "c7c380987b534155bb7bc3fa4b92083d",
+  "manifest_file": "/home/alphazerox/Documents/skilltest/runs/experiments/c7c380987b534155bb7bc3fa4b92083d/experiment_manifest.json",
+  "task_id": "hello_world",
+  "provider": "groq",
+  "model": "openai/gpt-oss-20b",
+  "repetitions": 1,
+  "seed": 42,
+  "skill_file": "/home/alphazerox/Documents/skilltest/skills/transaction-processing/SKILL.md",
+  "control_file": "/home/alphazerox/Documents/skilltest/controls/python-reference.md",
+  "execution_order": [
+    {
+      "trial": 1,
+      "condition": "skill",
+      "run_id": "c85922ca6bad4aae9d6e76f715adcd29"
+    },
+    {
+      "trial": 1,
+      "condition": "baseline",
+      "run_id": "0e801140b23446dc933e2d9f5701051d"
+    },
+    {
+      "trial": 1,
+      "condition": "control",
+      "run_id": "98be1c20c67045228efdf27630e1605c"
+    }
+  ],
+  "summary": {
+    "baseline": {
+      "total_runs": 1,
+      "execution_successes": 1,
+      "execution_failures": 0,
+      "execution_success_rate": 1.0,
+      "evaluated_runs": 1,
+      "evaluation_passed_runs": 1,
+      "evaluation_failed_runs": 0,
+      "evaluation_pass_rate": 1.0,
+      "end_to_end_successes": 1,
+      "end_to_end_success_rate": 1.0,
+      "passed_runs": 1,
+      "failed_runs": 0,
+      "pass_rate": 1.0,
+      "failure_categories": {},
+      "total_tokens": 1192,
+      "average_tokens": 1192.0
+    },
+    "skill": {
+      "total_runs": 1,
+      "execution_successes": 1,
+      "execution_failures": 0,
+      "execution_success_rate": 1.0,
+      "evaluated_runs": 1,
+      "evaluation_passed_runs": 1,
+      "evaluation_failed_runs": 0,
+      "evaluation_pass_rate": 1.0,
+      "end_to_end_successes": 1,
+      "end_to_end_success_rate": 1.0,
+      "passed_runs": 1,
+      "failed_runs": 0,
+      "pass_rate": 1.0,
+      "failure_categories": {},
+      "total_tokens": 2228,
+      "average_tokens": 2228.0
+    },
+    "control": {
+      "total_runs": 1,
+      "execution_successes": 1,
+      "execution_failures": 0,
+      "execution_success_rate": 1.0,
+      "evaluated_runs": 1,
+      "evaluation_passed_runs": 1,
+      "evaluation_failed_runs": 0,
+      "evaluation_pass_rate": 1.0,
+      "end_to_end_successes": 1,
+      "end_to_end_success_rate": 1.0,
+      "passed_runs": 1,
+      "failed_runs": 0,
+      "pass_rate": 1.0,
+      "failure_categories": {},
+      "total_tokens": 6987,
+      "average_tokens": 6987.0
+    }
+  },
+  "runs": [
+    {
+      "run_id": "c85922ca6bad4aae9d6e76f715adcd29",
+      "condition": "skill",
+      "agent_success": true,
+      "evaluation_passed": true,
+      "result_file": "/home/alphazerox/Documents/skilltest/runs/experiments/c7c380987b534155bb7bc3fa4b92083d/runs/c85922ca6bad4aae9d6e76f715adcd29/result.json",
+      "failure_category": null,
+      "end_to_end_success": true
+    },
+    {
+      "run_id": "0e801140b23446dc933e2d9f5701051d",
+      "condition": "baseline",
+      "agent_success": true,
+      "evaluation_passed": true,
+      "result_file": "/home/alphazerox/Documents/skilltest/runs/experiments/c7c380987b534155bb7bc3fa4b92083d/runs/0e801140b23446dc933e2d9f5701051d/result.json",
+      "failure_category": null,
+      "end_to_end_success": true
+    },
+    {
+      "run_id": "98be1c20c67045228efdf27630e1605c",
+      "condition": "control",
+      "agent_success": true,
+      "evaluation_passed": true,
+      "result_file": "/home/alphazerox/Documents/skilltest/runs/experiments/c7c380987b534155bb7bc3fa4b92083d/runs/98be1c20c67045228efdf27630e1605c/result.json",
+      "failure_category": null,
+      "end_to_end_success": true
+    }
+  ]
+}

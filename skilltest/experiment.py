@@ -6,6 +6,7 @@ from pathlib import Path
 
 from skilltest.runner import run_task
 from skilltest.task_loader import BenchmarkTask
+import hashlib
 
 
 CONDITIONS = ("baseline", "skill", "control")
@@ -118,6 +119,14 @@ def run_experiment(
             f"Control file not found: {control_file}"
         )
 
+    skill_hash = hashlib.sha256(
+        skill_file.read_bytes()
+    ).hexdigest()
+
+    control_hash = hashlib.sha256(
+        control_file.read_bytes()
+    ).hexdigest()
+
     experiment_id = uuid.uuid4().hex
 
     experiment_directory = (
@@ -125,6 +134,33 @@ def run_experiment(
     )
 
     experiment_directory.mkdir(parents=True, exist_ok=True)
+
+    manifest_file = experiment_directory / "experiment_manifest.json"
+
+    manifest = {
+        "experiment_id": experiment_id,
+        "status": "running",
+        "task_id": task.id,
+        "provider": provider,
+        "model": adapter.model,
+        "repetitions": repetitions,
+        "seed": seed,
+        "conditions": list(CONDITIONS),
+        "skill": {
+            "file": str(skill_file),
+            "sha256": skill_hash,
+        },
+        "control": {
+            "file": str(control_file),
+            "sha256": control_hash,
+        },
+        "execution_order": [],
+    }
+
+    manifest_file.write_text(
+        json.dumps(manifest, indent=2),
+        encoding="utf-8",
+    )
 
     results = []
     execution_order = []
@@ -167,10 +203,19 @@ def run_experiment(
                 "run_id": result.run_id,
             })
 
+    manifest["status"] = "completed"
+    manifest["execution_order"] = execution_order
+
+    manifest_file.write_text(
+        json.dumps(manifest, indent=2),
+        encoding="utf-8",
+    )        
+
     summary = summarize_results(results)
 
     experiment_record = {
         "experiment_id": experiment_id,
+        "manifest_file": str(manifest_file),
         "task_id": task.id,
         "provider": provider,
         "model": adapter.model,
