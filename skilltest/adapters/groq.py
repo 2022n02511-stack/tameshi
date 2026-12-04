@@ -4,94 +4,8 @@ import json
 
 from openai import OpenAI
 from skilltest.adapters.base import AgentTask, AgentResult
-from skilltest.tools import execute_tool
-
 
 MAX_TOOL_CALLS = 10
-
-
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "list_files",
-            "description": "List files and directories in the assigned workspace.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Relative directory path. Defaults to workspace root."
-                    }
-                },
-                "required": [],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "read_file",
-            "description": "Read the contents of a file.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"}
-                },
-                "required": ["path"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "write_file",
-            "description": "Create or overwrite a file.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "content": {"type": "string"},
-                },
-                "required": ["path", "content"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "edit_file",
-            "description": "Replace a unique section of an existing file.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "old_text": {"type": "string"},
-                    "new_text": {"type": "string"},
-                },
-                "required": ["path", "old_text", "new_text"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "search_files",
-            "description": "Search for text inside files in the workspace.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string"},
-                    "path": {
-                        "type": "string",
-                        "description": "Directory to search. Defaults to workspace root."
-                    },
-                },
-                "required": ["query"],
-            },
-        },
-    },
-]
 
 from skilltest.tool_registry import TOOL_DEFINITIONS, execute_registered_tool
 
@@ -153,7 +67,7 @@ class GroqAdapter:
                 response = self.client.chat.completions.create(
                     model=self.model,
                     messages=messages,
-                    tools=TOOLS,
+                    tools=convert_tools_to_groq(),
                     tool_choice="auto",
                 )
 
@@ -202,7 +116,7 @@ class GroqAdapter:
                                 "Tool arguments must be a JSON object"
                             )
 
-                        tool_result = execute_tool(
+                        tool_result = execute_registered_tool(
                             tool_name,
                             arguments,
                             task.workspace,

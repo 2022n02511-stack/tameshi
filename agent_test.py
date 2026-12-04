@@ -1,1 +1,1 @@
-print("All tools work!")
+print("SkillTest works!")
