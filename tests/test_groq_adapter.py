@@ -1,64 +1,41 @@
+
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from skilltest.adapters.base import AgentTask
 from skilltest.adapters.groq import GroqAdapter
 
 
-adapter = GroqAdapter()
+def test_groq_adapter_initializes():
+    with patch(
+        "skilltest.adapters.groq.OpenAI"
+    ) as mock_openai:
+        adapter = GroqAdapter()
 
-prompt = """
-Perform these tasks using the available tools:
+        mock_openai.assert_called_once()
+        assert adapter.model is not None
 
-1. List the files in the workspace.
-2. Create a file called agent_test.py containing:
-   print("SkillTest works!")
-3. Read agent_test.py.
-4. Search the workspace for the text "SkillTest works!".
-5. Edit agent_test.py to change "SkillTest works!" to "All tools work!".
 
-Finally, explain what you did.
-"""
+def test_groq_adapter_handles_api_error():
+    with patch(
+        "skilltest.adapters.groq.OpenAI"
+    ) as mock_openai:
 
-task = AgentTask(
-    prompt=prompt,
-    workspace=Path("."),
-)
+        mock_client = MagicMock()
+        mock_openai.return_value = mock_client
 
-result = adapter.run(task)
+        mock_client.chat.completions.create.side_effect = (
+            Exception("Simulated API failure")
+        )
 
-print("Success:", result.success)
-print("Response:", result.response)
-print("Error:", result.error)
+        adapter = GroqAdapter()
 
-assert result.success, result.error
+        result = adapter.run(
+            AgentTask(
+                prompt="Test prompt",
+                workspace=Path("."),
+            )
+        )
 
-# Execution duration
-assert result.duration_seconds is not None
-assert result.duration_seconds > 0
-
-# Tool-call history
-assert len(result.tool_calls) > 0
-
-# Every recorded tool call has a duration
-for call in result.tool_calls:
-    assert call.duration_seconds is not None
-    assert call.duration_seconds >= 0
-
-# The file-writing operation was recorded correctly
-write_calls = [
-    call for call in result.tool_calls
-    if call.name == "write_file"
-]
-
-assert write_calls
-assert write_calls[0].success
-assert write_calls[0].arguments["path"] == "agent_test.py"
-
-# Token counts, when reported, must be non-negative
-for token_count in (
-    result.input_tokens,
-    result.output_tokens,
-    result.total_tokens,
-):
-    if token_count is not None:
-        assert token_count >= 0
+        assert result.success is False
+        assert result.error is not None

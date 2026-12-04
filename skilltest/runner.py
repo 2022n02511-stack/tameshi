@@ -17,8 +17,10 @@ class BenchmarkRunResult:
     task_id: str
     provider: str
     model: str
+    condition: str
     agent_success: bool
-    evaluation_passed: bool
+    evaluation_passed: bool | None
+    evaluation_skipped: bool
     agent_result: AgentResult
     evaluation_output: str
     evaluation_error: str | None
@@ -97,12 +99,56 @@ def run_evaluator(
             f"Evaluator timed out after {task.timeout_seconds} seconds",
         )
 
+def build_condition_prompt(
+    task_prompt: str,
+    condition: str,
+    context_file: Path | None = None,
+) -> str:
+
+    if condition not in {"baseline", "skill", "control"}:
+        raise ValueError(f"Unknown experiment condition: {condition}")
+
+    if condition == "baseline":
+        if context_file is not None:
+            raise ValueError("Baseline cannot receive additional context")
+
+        return task_prompt
+
+    if context_file is None:
+        raise ValueError(
+            f"The {condition} condition requires a context file"
+        )
+
+    context_file = Path(context_file).resolve()
+
+    if not context_file.is_file():
+        raise FileNotFoundError(
+            f"Context file not found: {context_file}"
+        )
+
+    context = context_file.read_text(encoding="utf-8")
+
+    if condition == "skill":
+        heading = "Skill instructions"
+        instruction = "Follow these instructions when completing the task."
+    else:
+        heading = "Additional reference material"
+        instruction = "Here is some additional reference material."
+
+    return (
+        f"{task_prompt}\n\n"
+        f"--- {heading} ---\n"
+        f"{instruction}\n\n"
+        f"{context}"
+    )
 
 def run_task(
     task: BenchmarkTask,
     adapter,
     provider: str,
     runs_dir: Path = Path("runs"),
+    condition: str = "baseline",
+    context_file: Path | None = None,
 ) -> BenchmarkRunResult:
 
     runs_dir = Path(runs_dir)
@@ -114,21 +160,26 @@ def run_task(
 
     workspace.mkdir(parents=True)
 
-    # Copy task setup files into the agent's workspace.
     shutil.copytree(
         task.setup_dir,
         workspace,
         dirs_exist_ok=True,
     )
 
-    # Run the agent.
+    prompt = build_condition_prompt(
+        task.prompt,
+        condition,
+        context_file,
+    )
+
     try:
         agent_result = adapter.run(
             AgentTask(
-                prompt=task.prompt,
+                prompt=prompt,
                 workspace=workspace,
             )
         )
+
     except Exception as error:
         agent_result = AgentResult(
             response="",
@@ -136,10 +187,18 @@ def run_task(
             error=f"{type(error).__name__}: {error}",
         )
 
-    # Evaluate the workspace independently.
-    evaluation_passed, evaluation_output, evaluation_error = (
-        run_evaluator(task, workspace)
-    )
+    # Only evaluate if agent execution succeeded.
+    evaluation_skipped = not agent_result.success
+
+    if evaluation_skipped:
+        evaluation_passed = None
+        evaluation_output = ""
+        evaluation_error = "Skipped because agent execution failed"
+
+    else:
+        evaluation_passed, evaluation_output, evaluation_error = (
+            run_evaluator(task, workspace)
+        )
 
     result_file = run_directory / "result.json"
 
@@ -148,8 +207,10 @@ def run_task(
         task_id=task.id,
         provider=provider,
         model=model,
+        condition=condition,
         agent_success=agent_result.success,
         evaluation_passed=evaluation_passed,
+        evaluation_skipped=evaluation_skipped,
         agent_result=agent_result,
         evaluation_output=evaluation_output,
         evaluation_error=evaluation_error,
@@ -157,19 +218,25 @@ def run_task(
         result_file=result_file,
     )
 
-    # Save a record of this run.
     record = {
         "run_id": run_id,
         "task_id": task.id,
         "provider": provider,
         "model": model,
+        "condition": condition,
+        "context_file": (
+            str(Path(context_file).resolve())
+            if context_file is not None
+            else None
+        ),
         "agent_success": agent_result.success,
         "evaluation_passed": evaluation_passed,
+        "evaluation_skipped": evaluation_skipped,
         "agent_result": agent_result_to_dict(agent_result),
         "evaluation_output": evaluation_output,
         "evaluation_error": evaluation_error,
         "workspace": str(workspace),
-}
+    }
 
     result_file.write_text(
         json.dumps(record, indent=2),
