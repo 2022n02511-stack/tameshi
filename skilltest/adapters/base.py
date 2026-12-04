@@ -24,16 +24,10 @@ class AgentResult:
     response: str
     success: bool
     error: str | None = None
-
-    # Provider usage; None means the provider did not report it.
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
-
-    # Time spent inside the adapter's run().
     duration_seconds: float | None = None
-
-    # Tools requested by the model and executed by SkillTest.
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
 
 

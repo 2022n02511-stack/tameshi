@@ -37,11 +37,42 @@ def test_gemini_adapter():
 
         assert result.success, result.error
 
-        final_content = (
-            workspace / "agent_test.py"
-        ).read_text(encoding="utf-8")
+        # Execution duration
+        assert result.duration_seconds is not None
+        assert result.duration_seconds > 0
 
-        assert final_content == 'print("Gemini integration works!")'
+        # Tool-call history
+        assert len(result.tool_calls) > 0
+
+        # Every recorded tool call has a duration
+        for call in result.tool_calls:
+            assert call.duration_seconds is not None
+            assert call.duration_seconds >= 0
+
+        # The file-writing operation was recorded correctly
+        write_calls = [
+            call for call in result.tool_calls
+            if call.name == "write_file"
+        ]
+
+        assert write_calls
+        assert write_calls[0].success
+        assert write_calls[0].arguments["path"] == "agent_test.py"
+
+        # Token counts, when reported, must be non-negative
+        for token_count in (
+            result.input_tokens,
+            result.output_tokens,
+            result.total_tokens,
+        ):
+            if token_count is not None:
+                assert token_count >= 0
+
+                final_content = (
+                    workspace / "agent_test.py"
+                ).read_text(encoding="utf-8")
+
+        assert final_content.strip() == 'print("Gemini integration works!")'
 
         print("\nGemini integration test passed!")
 

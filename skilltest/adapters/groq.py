@@ -1,13 +1,21 @@
 
 import os
 import json
+from time import perf_counter
 
 from openai import OpenAI
-from skilltest.adapters.base import AgentTask, AgentResult
+
+from skilltest.adapters.base import (
+    AgentTask,
+    AgentResult,
+    ToolCallRecord,
+)
+from skilltest.tool_registry import (
+    TOOL_DEFINITIONS,
+    execute_registered_tool,
+)
 
 MAX_TOOL_CALLS = 10
-
-from skilltest.tool_registry import TOOL_DEFINITIONS, execute_registered_tool
 
 
 def convert_tools_to_groq():
@@ -41,12 +49,15 @@ def convert_tools_to_groq():
 
     return groq_tools
 
+
 class GroqAdapter:
     def __init__(self, model: str = "openai/gpt-oss-20b"):
         api_key = os.environ.get("GROQ_API_KEY")
 
         if not api_key:
-            raise RuntimeError("GROQ_API_KEY environment variable is not set")
+            raise RuntimeError(
+                "GROQ_API_KEY environment variable is not set"
+            )
 
         self.client = OpenAI(
             api_key=api_key,
@@ -56,6 +67,14 @@ class GroqAdapter:
         self.model = model
 
     def run(self, task: AgentTask) -> AgentResult:
+        started_at = perf_counter()
+        tool_call_records = []
+
+        input_tokens = 0
+        output_tokens = 0
+        total_tokens = 0
+        usage_reported = False
+
         try:
             messages = [
                 {"role": "user", "content": task.prompt}
@@ -71,16 +90,25 @@ class GroqAdapter:
                     tool_choice="auto",
                 )
 
+                if response.usage:
+                    usage_reported = True
+                    input_tokens += response.usage.prompt_tokens or 0
+                    output_tokens += response.usage.completion_tokens or 0
+                    total_tokens += response.usage.total_tokens or 0
+
                 message = response.choices[0].message
 
-                # The model has finished without requesting another tool.
                 if not message.tool_calls:
                     return AgentResult(
                         response=message.content or "",
                         success=True,
+                        input_tokens=input_tokens if usage_reported else None,
+                        output_tokens=output_tokens if usage_reported else None,
+                        total_tokens=total_tokens if usage_reported else None,
+                        duration_seconds=perf_counter() - started_at,
+                        tool_calls=tool_call_records,
                     )
 
-                # Add the assistant's tool-call message to the conversation.
                 messages.append({
                     "role": "assistant",
                     "content": message.content,
@@ -97,41 +125,57 @@ class GroqAdapter:
                     ],
                 })
 
-                # Execute each requested tool.
                 for tool_call in message.tool_calls:
-                    if tool_calls_used >= MAX_TOOL_CALLS:
-                        break
-
-                    tool_calls_used += 1
-
                     tool_name = tool_call.function.name
+                    arguments = {}
+                    tool_started_at = perf_counter()
 
-                    try:
-                        arguments = json.loads(
-                            tool_call.function.arguments
-                        )
-
-                        if not isinstance(arguments, dict):
-                            raise ValueError(
-                                "Tool arguments must be a JSON object"
-                            )
-
-                        tool_result = execute_registered_tool(
-                            tool_name,
-                            arguments,
-                            task.workspace,
-                        )
-
-                        result = {
-                            "success": True,
-                            "result": tool_result,
-                        }
-
-                    except Exception as exc:
+                    if tool_calls_used >= MAX_TOOL_CALLS:
                         result = {
                             "success": False,
-                            "error": str(exc),
+                            "error": "Tool-call limit reached",
                         }
+                    else:
+                        tool_calls_used += 1
+
+                        try:
+                            arguments = json.loads(
+                                tool_call.function.arguments
+                            )
+
+                            if not isinstance(arguments, dict):
+                                raise ValueError(
+                                    "Tool arguments must be a JSON object"
+                                )
+
+                            tool_result = execute_registered_tool(
+                                tool_name,
+                                arguments,
+                                task.workspace,
+                            )
+
+                            result = {
+                                "success": True,
+                                "result": tool_result,
+                            }
+
+                        except Exception as exc:
+                            result = {
+                                "success": False,
+                                "error": str(exc),
+                            }
+
+                    tool_duration = perf_counter() - tool_started_at
+
+                    tool_call_records.append(
+                        ToolCallRecord(
+                            name=tool_name,
+                            arguments=arguments,
+                            success=result["success"],
+                            duration_seconds=tool_duration,
+                            error=result.get("error"),
+                        )
+                    )
 
                     messages.append({
                         "role": "tool",
@@ -143,7 +187,7 @@ class GroqAdapter:
                         ),
                     })
 
-            # Tool-call limit reached: ask the model to finish without tools.
+            # Tool-call limit reached. Ask the model to finish.
             messages.append({
                 "role": "user",
                 "content": (
@@ -158,9 +202,20 @@ class GroqAdapter:
                 messages=messages,
             )
 
+            if final_response.usage:
+                usage_reported = True
+                input_tokens += final_response.usage.prompt_tokens or 0
+                output_tokens += final_response.usage.completion_tokens or 0
+                total_tokens += final_response.usage.total_tokens or 0
+
             return AgentResult(
                 response=final_response.choices[0].message.content or "",
                 success=True,
+                input_tokens=input_tokens if usage_reported else None,
+                output_tokens=output_tokens if usage_reported else None,
+                total_tokens=total_tokens if usage_reported else None,
+                duration_seconds=perf_counter() - started_at,
+                tool_calls=tool_call_records,
             )
 
         except Exception as exc:
@@ -168,4 +223,9 @@ class GroqAdapter:
                 response="",
                 success=False,
                 error=str(exc),
+                input_tokens=input_tokens if usage_reported else None,
+                output_tokens=output_tokens if usage_reported else None,
+                total_tokens=total_tokens if usage_reported else None,
+                duration_seconds=perf_counter() - started_at,
+                tool_calls=tool_call_records,
             )
