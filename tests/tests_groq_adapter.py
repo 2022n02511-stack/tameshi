@@ -6,8 +6,21 @@ from skilltest.adapters.groq import GroqAdapter
 
 adapter = GroqAdapter()
 
+prompt = """
+Perform these tasks using the available tools:
+
+1. List the files in the workspace.
+2. Create a file called agent_test.py containing:
+   print("SkillTest works!")
+3. Read agent_test.py.
+4. Search the workspace for the text "SkillTest works!".
+5. Edit agent_test.py to change "SkillTest works!" to "All tools work!".
+
+Finally, explain what you did.
+"""
+
 task = AgentTask(
-    prompt="List all files in my workspace using the list_files tool.",
+    prompt=prompt,
     workspace=Path("."),
 )
 
