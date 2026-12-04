@@ -29,7 +29,7 @@ def resolve_task_directory(task_dir: Path, relative_path: str) -> Path:
 
 
 def load_task(task_dir: Path) -> BenchmarkTask:
-    task_dir = task_dir.resolve()
+    task_dir = Path(task_dir).resolve()
     manifest_path = task_dir / "task.json"
 
     if not manifest_path.is_file():
