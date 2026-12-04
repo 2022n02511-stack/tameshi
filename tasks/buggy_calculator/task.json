@@ -1,0 +1,8 @@
+{
+    "id": "buggy_calculator",
+    "description": "Debug an existing Python calculator implementation.",
+    "prompt": "Inspect the existing calculator.py file in the workspace. It contains bugs in its arithmetic operations. Fix the implementation so that add(a, b), subtract(a, b), multiply(a, b), and divide(a, b) perform their correct mathematical operations. Preserve all four function names and their existing signatures. The functions should work with integers and floating-point numbers. Division by zero must raise ZeroDivisionError. Do not modify unrelated files.",
+    "setup_dir": "setup",
+    "tests_dir": "tests",
+    "timeout_seconds": 30
+}

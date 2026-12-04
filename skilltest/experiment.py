@@ -22,11 +22,27 @@ def summarize_results(results):
 
         total = len(condition_results)
 
-        passed = sum(
+        execution_successes = sum(
             result.agent_success
-            and result.evaluation_passed is True
             for result in condition_results
         )
+
+        execution_failures = total - execution_successes
+
+        evaluated = [
+            result for result in condition_results
+            if result.agent_success
+            and result.evaluation_passed is not None
+        ]
+
+        evaluation_passed = sum(
+            result.evaluation_passed is True
+            for result in evaluated
+        )
+
+        evaluation_failed = len(evaluated) - evaluation_passed
+
+        end_to_end_successes = evaluation_passed
 
         token_values = [
             result.agent_result.total_tokens
@@ -34,11 +50,40 @@ def summarize_results(results):
             if result.agent_result.total_tokens is not None
         ]
 
+        failure_categories = {}
+
+        for result in condition_results:
+            category = getattr(result.agent_result, "failure_category", None)
+
+            if category:
+                failure_categories[category] = (
+                    failure_categories.get(category, 0) + 1
+                )
+
         summary[condition] = {
             "total_runs": total,
-            "passed_runs": passed,
-            "failed_runs": total - passed,
-            "pass_rate": passed / total if total else None,
+            "execution_successes": execution_successes,
+            "execution_failures": execution_failures,
+            "execution_success_rate": (
+                execution_successes / total if total else None
+            ),
+            "evaluated_runs": len(evaluated),
+            "evaluation_passed_runs": evaluation_passed,
+            "evaluation_failed_runs": evaluation_failed,
+            "evaluation_pass_rate": (
+                evaluation_passed / len(evaluated)
+                if evaluated else None
+            ),
+            "end_to_end_successes": end_to_end_successes,
+            "end_to_end_success_rate": (
+                end_to_end_successes / total if total else None
+            ),
+            "passed_runs": end_to_end_successes,
+            "failed_runs": total - end_to_end_successes,
+            "pass_rate": (
+                end_to_end_successes / total if total else None
+            ),
+            "failure_categories": failure_categories,
             "total_tokens": sum(token_values),
             "average_tokens": (
                 sum(token_values) / len(token_values)
@@ -136,15 +181,24 @@ def run_experiment(
         "execution_order": execution_order,
         "summary": summary,
         "runs": [
-            {
-                "run_id": result.run_id,
-                "condition": result.condition,
-                "agent_success": result.agent_success,
-                "evaluation_passed": result.evaluation_passed,
-                "result_file": str(result.result_file),
-            }
-            for result in results
-        ],
+    {
+        "run_id": result.run_id,
+        "condition": result.condition,
+        "agent_success": result.agent_success,
+        "evaluation_passed": result.evaluation_passed,
+        "result_file": str(result.result_file),
+        "failure_category": getattr(
+            result.agent_result,
+            "failure_category",
+            None,
+        ),
+        "end_to_end_success": (
+            result.agent_success
+            and result.evaluation_passed is True
+        ),
+    }
+    for result in results
+],
     }
 
     experiment_file = experiment_directory / "experiment.json"
@@ -157,19 +211,35 @@ def run_experiment(
     print("\n========== EXPERIMENT SUMMARY ==========")
 
     for condition, metrics in summary.items():
-        rate = metrics["pass_rate"]
+        print(f"\n{condition.upper()}")
+        print(f"Total runs:              {metrics['total_runs']}")
+        print(f"Execution successes:     {metrics['execution_successes']}")
+        print(f"Execution failures:      {metrics['execution_failures']}")
+        print(f"Evaluated runs:          {metrics['evaluated_runs']}")
+        print(f"Evaluation passed:       {metrics['evaluation_passed_runs']}")
+        print(f"Evaluation failed:       {metrics['evaluation_failed_runs']}")
 
-        rate_display = (
-            f"{rate:.1%}" if rate is not None else "N/A"
+        execution_rate = metrics["execution_success_rate"]
+        coding_rate = metrics["evaluation_pass_rate"]
+        overall_rate = metrics["end_to_end_success_rate"]
+
+        print(
+            f"Execution success rate:  "
+            f"{execution_rate:.1%}" if execution_rate is not None
+            else "Execution success rate:  N/A"
+        )
+        print(
+            f"Coding pass rate:        "
+            f"{coding_rate:.1%}" if coding_rate is not None
+            else "Coding pass rate:        N/A"
+        )
+        print(
+            f"End-to-end success rate: "
+            f"{overall_rate:.1%}" if overall_rate is not None
+            else "End-to-end success rate: N/A"
         )
 
-        print(f"\n{condition.upper()}")
-        print(f"Runs:          {metrics['total_runs']}")
-        print(f"Passed:        {metrics['passed_runs']}")
-        print(f"Failed:        {metrics['failed_runs']}")
-        print(f"Pass rate:     {rate_display}")
-        print(f"Total tokens:  {metrics['total_tokens']}")
-
-    print(f"\nExperiment record: {experiment_file}")
+        print(f"Failure categories:      {metrics['failure_categories']}")
+        print(f"Total tokens:            {metrics['total_tokens']}")
 
     return experiment_record

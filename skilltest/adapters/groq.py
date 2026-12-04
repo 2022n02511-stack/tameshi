@@ -17,6 +17,27 @@ from skilltest.tool_registry import (
 
 MAX_TOOL_CALLS = 10
 
+VALID_TOOL_NAMES = {
+    tool["name"] for tool in TOOL_DEFINITIONS
+}
+
+def classify_groq_error(error):
+    message = str(error).lower()
+
+    if "attempted to call tool" in message or "not in request.tools" in message:
+        return "invalid_tool_name"
+
+    if "failed to parse tool call arguments" in message or "tool_use_failed" in message:
+        return "malformed_tool_call"
+
+    if "timeout" in message or "timed out" in message:
+        return "timeout"
+
+    if getattr(error, "status_code", None) is not None:
+        return "provider_api_error"
+
+    return "agent_error"
+
 
 def convert_tools_to_groq():
     groq_tools = []
@@ -140,40 +161,43 @@ class GroqAdapter:
                     arguments = {}
                     tool_started_at = perf_counter()
 
-                    if tool_calls_used >= MAX_TOOL_CALLS:
+                    try:
+                        if tool_name not in VALID_TOOL_NAMES:
+                            raise ValueError(
+                                f"Unknown tool name: {tool_name}"
+                            )
+
+                        arguments = json.loads(
+                            tool_call.function.arguments
+                        )
+
+                        if not isinstance(arguments, dict):
+                            raise ValueError(
+                                "Tool arguments must be a JSON object"
+                            )
+
+                        tool_result = execute_registered_tool(
+                            tool_name,
+                            arguments,
+                            task.workspace,
+                        )
+
+                        result = {
+                            "success": True,
+                            "result": tool_result,
+                        }
+
+                    except (ValueError, json.JSONDecodeError) as exc:
                         result = {
                             "success": False,
-                            "error": "Tool-call limit reached",
+                            "error": str(exc),
                         }
-                    else:
-                        tool_calls_used += 1
 
-                        try:
-                            arguments = json.loads(
-                                tool_call.function.arguments
-                            )
-
-                            if not isinstance(arguments, dict):
-                                raise ValueError(
-                                    "Tool arguments must be a JSON object"
-                                )
-
-                            tool_result = execute_registered_tool(
-                                tool_name,
-                                arguments,
-                                task.workspace,
-                            )
-
-                            result = {
-                                "success": True,
-                                "result": tool_result,
-                            }
-
-                        except Exception as exc:
-                            result = {
-                                "success": False,
-                                "error": str(exc),
-                            }
+                    except Exception as exc:
+                        result = {
+                            "success": False,
+                            "error": str(exc),
+                        }
 
                     tool_duration = perf_counter() - tool_started_at
 
@@ -233,6 +257,7 @@ class GroqAdapter:
                 response="",
                 success=False,
                 error=str(exc),
+                failure_category=classify_groq_error(exc),
                 input_tokens=input_tokens if usage_reported else None,
                 output_tokens=output_tokens if usage_reported else None,
                 total_tokens=total_tokens if usage_reported else None,

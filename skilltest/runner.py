@@ -33,6 +33,7 @@ def agent_result_to_dict(result: AgentResult) -> dict:
         "response": result.response,
         "success": result.success,
         "error": result.error,
+        "failure_category": result.failure_category,
         "input_tokens": result.input_tokens,
         "output_tokens": result.output_tokens,
         "total_tokens": result.total_tokens,
@@ -185,6 +186,7 @@ def run_task(
             response="",
             success=False,
             error=f"{type(error).__name__}: {error}",
+            failure_category="adapter_exception",
         )
 
     # Only evaluate if agent execution succeeded.
@@ -236,6 +238,10 @@ def run_task(
         "evaluation_output": evaluation_output,
         "evaluation_error": evaluation_error,
         "workspace": str(workspace),
+        "failure_category": agent_result.failure_category,
+        "end_to_end_success": (
+            agent_result.success and evaluation_passed is True
+        ),
     }
 
     result_file.write_text(

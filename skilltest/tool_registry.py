@@ -40,7 +40,11 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "edit_file",
-        "description": "Replace a unique section of an existing file.",
+        "description":(
+    "Replace a small, unique section of an existing file. "
+    "Use only for short targeted edits. Do not send the entire file "
+    "as old_text; use write_file for substantial or whole-file changes."
+),
         "parameters": {
             "path": {
                 "type": "string",

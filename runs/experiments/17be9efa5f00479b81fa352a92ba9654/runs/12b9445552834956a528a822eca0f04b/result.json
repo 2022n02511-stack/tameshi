@@ -1,0 +1,35 @@
+{
+  "run_id": "12b9445552834956a528a822eca0f04b",
+  "task_id": "buggy_transaction_processor",
+  "provider": "groq",
+  "model": "openai/gpt-oss-20b",
+  "condition": "skill",
+  "context_file": "/home/alphazerox/Documents/skilltest/skills/transaction-processing/SKILL.md",
+  "agent_success": false,
+  "evaluation_passed": null,
+  "evaluation_skipped": true,
+  "agent_result": {
+    "response": "",
+    "success": false,
+    "error": "Error code: 400 - {'error': {'message': \"Tool call validation failed: tool call validation failed: attempted to call tool 'read_file<|channel|>analysis' which was not in request.tools\", 'type': 'invalid_request_error', 'code': 'tool_use_failed', 'failed_generation': '{\"name\": \"read_file<|channel|>analysis\", \"arguments\": {\"path\":\"transaction_processor.py\",\"line_start\":1,\"line_end\":400}}'}}",
+    "input_tokens": 1182,
+    "output_tokens": 38,
+    "total_tokens": 1220,
+    "duration_seconds": 27.53627036100079,
+    "tool_calls": [
+      {
+        "name": "list_files",
+        "arguments": {
+          "depth": 2,
+          "path": ""
+        },
+        "success": true,
+        "duration_seconds": 0.0010013769970100839,
+        "error": null
+      }
+    ]
+  },
+  "evaluation_output": "",
+  "evaluation_error": "Skipped because agent execution failed",
+  "workspace": "/home/alphazerox/Documents/skilltest/runs/experiments/17be9efa5f00479b81fa352a92ba9654/runs/12b9445552834956a528a822eca0f04b/workspace"
+}

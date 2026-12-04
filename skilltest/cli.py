@@ -1,6 +1,8 @@
+
 import argparse
 
 from skilltest.runner import run_task
+from skilltest.experiment import run_experiment
 from skilltest.task_loader import load_task
 from skilltest.adapters.groq import GroqAdapter
 from skilltest.adapters.gemini import GeminiAdapter
@@ -39,6 +41,29 @@ def main():
         help="List available models for the selected provider",
     )
 
+    parser.add_argument(
+        "--experiment",
+        action="store_true",
+        help="Run a baseline/skill/control experiment",
+    )
+
+    parser.add_argument(
+        "--repetitions",
+        type=int,
+        default=5,
+        help="Number of repetitions per experiment condition",
+    )
+
+    parser.add_argument(
+        "--skill",
+        help="Path to the skill document",
+    )
+
+    parser.add_argument(
+        "--control",
+        help="Path to the control document",
+    )
+
     args = parser.parse_args()
 
     # Initialize the selected provider.
@@ -55,7 +80,7 @@ def main():
             else GeminiAdapter()
         )
 
-        # List models available through the selected provider.
+    # List available models.
     if args.list_models:
         print(f"\nAvailable {args.provider.capitalize()} models:\n")
 
@@ -64,32 +89,49 @@ def main():
 
         return
 
-    task = load_task(args.task)
-
-    if args.provider == "groq" and args.model:
+    # Validate the selected model.
+    if args.model:
         available_models = set(adapter.list_models())
 
         if args.model not in available_models:
             parser.error(
                 f"Model '{args.model}' is not available "
-                "through your Groq account. "
+                f"through your {args.provider.capitalize()} account. "
                 "Run with --list-models to see available models."
             )
-    if args.provider == "gemini" and args.model:
-        available_models = set(adapter.list_models())
 
-        if args.model not in available_models:
-            parser.error(
-                f"Model '{args.model}' is not available "
-                "through your Gemini API key or does not support "
-                "generateContent. "
-                "Run with --provider gemini --list-models "
-                "to see available models."
-            )        
+    # Load the benchmark task.
+    task = load_task(args.task)
 
-    print(f"Running task: {task.id}")
+    print(f"Task: {task.id}")
     print(f"Provider: {args.provider}")
     print(f"Model: {adapter.model}")
+
+    # Experiment mode.
+    if args.experiment:
+        if not args.skill:
+            parser.error("--skill is required with --experiment")
+
+        if not args.control:
+            parser.error("--control is required with --experiment")
+
+        if args.repetitions < 1:
+            parser.error("--repetitions must be at least 1")
+
+        run_experiment(
+            task=task,
+            adapter=adapter,
+            provider=args.provider,
+            skill_file=args.skill,
+            control_file=args.control,
+            repetitions=args.repetitions,
+            runs_dir=args.runs_dir,
+        )
+
+        return
+
+    # Ordinary single-task mode.
+    print("\nRunning single benchmark...")
 
     result = run_task(
         task=task,

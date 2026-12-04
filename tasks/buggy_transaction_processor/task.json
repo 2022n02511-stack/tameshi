@@ -1,0 +1,8 @@
+{
+    "id": "buggy_transaction_processor",
+    "description": "Debug a transaction-processing engine with interacting operations, validation, and refund logic.",
+    "prompt": "Inspect transaction_processor.py in the workspace. It contains multiple interacting bugs. Fix process_transactions(initial_balances, transactions) while preserving its function signature. The function must process deposit, withdrawal, transfer, and refund transactions sequentially. Return a dictionary with exactly three keys: balances, accepted, and rejected. balances must contain the final account balances; accepted and rejected must contain transaction IDs in processing order. A deposit credits an account. A withdrawal debits an account only when sufficient funds exist. A transfer debits from_account and credits to_account atomically. All transaction amounts must be positive finite integers or floats; booleans are not valid amounts. Accounts must exist. Transaction IDs must be non-empty strings and unique; later occurrences of an ID must be rejected. A refund uses original_transaction_id and reverses a previously accepted deposit, withdrawal, or transfer. An original transaction may be refunded only once. Refunds cannot refund other refunds. A refund must be rejected if reversing it would create a negative balance. Invalid transactions must not partially modify balances. Process transactions in their supplied order. Do not mutate initial_balances or modify unrelated files. Keep the implementation concise. Avoid docstrings and explanatory comments. Use write_file for the solution, and keep the file content as short as practical.",
+    "setup_dir": "setup",
+    "tests_dir": "tests",
+    "timeout_seconds": 30
+}

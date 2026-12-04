@@ -24,6 +24,7 @@ class AgentResult:
     response: str
     success: bool
     error: str | None = None
+    failure_category: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
