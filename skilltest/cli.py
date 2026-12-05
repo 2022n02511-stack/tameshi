@@ -106,17 +106,83 @@ def main():
     args = parser.parse_args()
 
     # --------------------------------------------------------
+    # General argument validation
+    # --------------------------------------------------------
+
+    artifact_report = bool(
+        args.experiment_details or args.run_details
+    )
+
+    if args.full and not artifact_report:
+        parser.error(
+            "--full requires --experiment-details or --run-details"
+        )
+
+    if args.archive and (
+        args.experiment
+        or args.list_models
+        or args.skill
+        or args.control
+        or args.full
+        or args.usage
+        or artifact_report
+    ):
+        parser.error(
+            "--archive cannot be combined with other report "
+            "or benchmark commands"
+        )
+
+    if args.usage and (
+        args.experiment
+        or args.list_models
+        or args.skill
+        or args.control
+        or artifact_report
+        or args.full
+    ):
+        parser.error(
+            "--usage cannot be combined with other report "
+            "or benchmark commands"
+        )
+
+    if artifact_report and (
+        args.experiment
+        or args.list_models
+        or args.skill
+        or args.control
+    ):
+        parser.error(
+            "Artifact reports cannot be combined with benchmark commands"
+        )
+
+    if args.experiment and args.list_models:
+        parser.error(
+            "--experiment cannot be combined with --list-models"
+        )
+
+    if args.skill and not args.experiment:
+        parser.error("--skill requires --experiment")
+
+    if args.control and not args.experiment:
+        parser.error("--control requires --experiment")
+
+    if args.experiment:
+        if not args.skill:
+            parser.error("--skill is required with --experiment")
+
+        if not args.control:
+            parser.error("--control is required with --experiment")
+
+        if args.repetitions < 1:
+            parser.error("--repetitions must be at least 1")
+
+    # --------------------------------------------------------
     # Report-only commands
     # These do not require provider credentials or API access.
     # --------------------------------------------------------
 
     # Global archive report.
     if args.archive:
-        if args.experiment_details or args.run_details or args.usage:
-            parser.error(
-                "--archive cannot be combined with other report commands"
-            )
-
         display_archive_report(
             runs_dir=args.runs_dir,
             provider=args.provider,
@@ -124,36 +190,36 @@ def main():
         )
         return
 
-    # Artifact report validation.
+    # Validate mutually exclusive artifact report options.
     if args.experiment_details and args.run_details:
         parser.error(
             "--experiment-details and --run-details cannot be used together"
         )
 
+    # Individual experiment artifact report.
     if args.experiment_details:
-        if args.usage:
-            parser.error(
-                "--experiment-details cannot be combined with --usage"
+        try:
+            display_experiment_artifacts(
+                runs_dir=args.runs_dir,
+                experiment_id=args.experiment_details,
+                full=args.full,
             )
+        except ValueError as exc:
+            parser.error(str(exc))
 
-        display_experiment_artifacts(
-            runs_dir=args.runs_dir,
-            experiment_id=args.experiment_details,
-            full=args.full,
-        )
         return
 
+    # Individual run artifact report.
     if args.run_details:
-        if args.usage:
-            parser.error(
-                "--run-details cannot be combined with --usage"
+        try:
+            display_run_artifacts(
+                runs_dir=args.runs_dir,
+                run_id=args.run_details,
+                full=args.full,
             )
+        except ValueError as exc:
+            parser.error(str(exc))
 
-        display_run_artifacts(
-            runs_dir=args.runs_dir,
-            run_id=args.run_details,
-            full=args.full,
-        )
         return
 
     # Model-wide usage report.
@@ -224,15 +290,6 @@ def main():
 
     # Experiment mode.
     if args.experiment:
-        if not args.skill:
-            parser.error("--skill is required with --experiment")
-
-        if not args.control:
-            parser.error("--control is required with --experiment")
-
-        if args.repetitions < 1:
-            parser.error("--repetitions must be at least 1")
-
         run_experiment(
             task=task,
             adapter=adapter,

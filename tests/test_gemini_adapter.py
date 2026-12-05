@@ -1,4 +1,3 @@
-
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -6,26 +5,27 @@ from skilltest.adapters.base import AgentTask
 from skilltest.adapters.gemini import GeminiAdapter
 
 
-def test_gemini_adapter_initializes():
-    with patch(
-        "skilltest.adapters.gemini.genai.Client"
-    ) as mock_client:
+def test_gemini_adapter_initializes(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    with patch("skilltest.adapters.gemini.genai.Client") as mock_client:
         adapter = GeminiAdapter()
 
         mock_client.assert_called_once()
         assert adapter.model is not None
 
 
-def test_gemini_adapter_handles_api_error():
+def test_gemini_adapter_handles_api_error(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
     with patch(
         "skilltest.adapters.gemini.genai.Client"
     ) as mock_client_class:
-
         mock_client = MagicMock()
         mock_client_class.return_value = mock_client
 
-        mock_client.models.generate_content.side_effect = (
-            Exception("Simulated API failure")
+        mock_client.models.generate_content.side_effect = Exception(
+            "Simulated API failure"
         )
 
         adapter = GeminiAdapter()

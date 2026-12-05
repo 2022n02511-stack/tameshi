@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from datetime import datetime
 
 from rich import box
 from rich.console import Console, Group
@@ -26,6 +27,56 @@ def load_json(path):
         return {}
 
 
+
+def parse_timestamp(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+
+    try:
+        return datetime.fromisoformat(
+            value.strip().replace("Z", "+00:00")
+        )
+    except ValueError:
+        return None
+
+
+def timestamp_sort_key(value):
+    parsed = parse_timestamp(value)
+
+    if parsed is None:
+        return (2, "")
+
+    if parsed.tzinfo is not None:
+        return (0, parsed.timestamp())
+
+    # Keep timezone-naive timestamps separate rather than
+    # assuming a timezone that the archive does not provide.
+    return (1, parsed.isoformat())
+
+
+def format_timestamp(value):
+    parsed = parse_timestamp(value)
+
+    if parsed is None:
+        return "Unknown"
+
+    return parsed.isoformat(timespec="seconds")
+
+
+def end_to_end_outcome(record):
+    explicit = record.get("end_to_end_success")
+
+    if isinstance(explicit, bool):
+        return explicit
+
+    execution = record.get("agent_success")
+    evaluation = record.get("evaluation_passed")
+
+    if isinstance(execution, bool) and isinstance(evaluation, bool):
+        return execution and evaluation
+
+    return None
+
 def discover_archive(runs_dir, provider=None, model=None):
     root = Path(runs_dir)
     runs = {}
@@ -33,7 +84,81 @@ def discover_archive(runs_dir, provider=None, model=None):
     missing_provider = 0
     missing_model = 0
 
+    inventory = {
+        "experiment_directories": 0,
+        "experiment_records": 0,
+        "manifests": 0,
+        "result_files": 0,
+        "prompts": 0,
+        "workspaces": 0,
+    }
+
+    issues = {
+        "missing_results": [],
+        "unreadable_results": [],
+        "duplicate_run_ids": [],
+        "invalid_experiments": [],
+    }
+
     experiments_dir = root / "experiments"
+
+    # Count physical artifacts independently of metadata references.
+    if experiments_dir.exists():
+        for directory in experiments_dir.iterdir():
+            if not directory.is_dir():
+                continue
+
+            inventory["experiment_directories"] += 1
+            inventory["experiment_records"] += (
+                directory / "experiment.json"
+            ).is_file()
+            inventory["manifests"] += (
+                directory / "experiment_manifest.json"
+            ).is_file()
+
+    if root.exists():
+        result_paths = list(root.rglob("result.json"))
+        inventory["result_files"] = sum(
+            path.is_file() for path in result_paths
+        )
+        inventory["prompts"] = sum(
+            path.is_file() for path in root.rglob("prompt.txt")
+        )
+        inventory["workspaces"] = sum(
+            path.is_dir() for path in root.rglob("workspace")
+        )
+
+    def resolve_result_path(value, experiment_dir, run_id):
+        if value:
+            candidate = Path(value)
+
+            if candidate.is_absolute():
+                return candidate
+
+            # Support paths relative to the current directory,
+            # experiment directory, or runs archive.
+            candidates = (
+                candidate,
+                experiment_dir / candidate,
+                root / candidate,
+            )
+
+            for option in candidates:
+                if option.is_file():
+                    return option
+
+            return experiment_dir / candidate
+
+        return (
+            experiment_dir / "runs" / str(run_id) / "result.json"
+        )
+
+    def add_run(run_id, record):
+        if run_id in runs:
+            issues["duplicate_run_ids"].append(str(run_id))
+            return
+
+        runs[run_id] = record
 
     # Discover experiment records and their nested runs.
     if experiments_dir.exists():
@@ -41,13 +166,89 @@ def discover_archive(runs_dir, provider=None, model=None):
             if not directory.is_dir():
                 continue
 
-            experiment = load_json(directory / "experiment.json")
+            experiment_path = directory / "experiment.json"
+            experiment = load_json(experiment_path)
 
-            if not experiment:
+            if not isinstance(experiment, dict) or not experiment:
+                issues["invalid_experiments"].append(str(experiment_path))
                 continue
 
             experiment_provider = experiment.get("provider")
             experiment_model = experiment.get("model")
+            experiment_runs = experiment.get("runs", [])
+
+            if not isinstance(experiment_runs, list):
+                experiment_runs = []
+
+            manifest = load_json(
+                directory / "experiment_manifest.json"
+            )
+
+            experiment_dates = []
+
+            for run in experiment_runs:
+                if not isinstance(run, dict):
+                    continue
+
+                run_id = run.get("run_id")
+                result_path = resolve_result_path(
+                    run.get("result_file"),
+                    directory,
+                    run_id,
+                )
+
+                if not result_path.is_file():
+                    issues["missing_results"].append({
+                        "run_id": run_id or "Unknown",
+                        "path": str(result_path),
+                    })
+                    continue
+
+                record = load_json(result_path)
+
+                if not isinstance(record, dict) or not record:
+                    issues["unreadable_results"].append({
+                        "run_id": run_id or "Unknown",
+                        "path": str(result_path),
+                    })
+                    continue
+
+                actual_run_id = (
+                    record.get("run_id") or run_id
+                )
+
+                if not actual_run_id:
+                    actual_run_id = result_path.parent.name
+
+                agent = record.get("agent_result") or {}
+                if not isinstance(agent, dict):
+                    agent = {}
+
+                started_at = record.get("started_at")
+                if started_at:
+                    experiment_dates.append(started_at)
+
+                record = {
+                    **record,
+                    "run_id": actual_run_id,
+                    "provider": (
+                        record.get("provider") or experiment_provider
+                    ),
+                    "model": record.get("model") or experiment_model,
+                    "condition": (
+                        record.get("condition") or run.get("condition")
+                    ),
+                    "_source": "experiment",
+                    "_experiment_id": (
+                        experiment.get("experiment_id") or directory.name
+                    ),
+                    "_result_file": str(result_path),
+                    "_input_tokens": agent.get("input_tokens"),
+                    "_output_tokens": agent.get("output_tokens"),
+                    "_total_tokens": agent.get("total_tokens"),
+                }
+
+                add_run(actual_run_id, record)
 
             experiments.append({
                 "id": experiment.get("experiment_id", directory.name),
@@ -55,51 +256,12 @@ def discover_archive(runs_dir, provider=None, model=None):
                 "provider": experiment_provider or "Unknown",
                 "model": experiment_model or "Unknown",
                 "repetitions": experiment.get("repetitions"),
-                "run_count": len(experiment.get("runs", [])),
-                "status": (
-                    load_json(directory / "experiment_manifest.json").get(
-                        "status", "Unknown"
-                    )
+                "run_count": len(experiment_runs),
+                "status": manifest.get("status", "Unknown"),
+                "started_at": (
+                    min(experiment_dates) if experiment_dates else None
                 ),
             })
-
-            for run in experiment.get("runs", []):
-                run_id = run.get("run_id")
-                result_path = Path(
-                    run.get("result_file")
-                    or directory / "runs" / str(run_id) / "result.json"
-                )
-
-                record = load_json(result_path)
-
-                if not record:
-                    continue
-
-                agent = record.get("agent_result") or {}
-
-                record_provider = (
-                    record.get("provider") or experiment_provider
-                )
-                record_model = record.get("model") or experiment_model
-
-                record = {
-                    **record,
-                    "provider": record_provider,
-                    "model": record_model,
-                    "condition": (
-                        record.get("condition")
-                        or run.get("condition")
-                    ),
-                    "_source": "experiment",
-                    "_experiment_id": experiment.get("experiment_id"),
-                    "_result_file": str(result_path),
-                    "_input_tokens": agent.get("input_tokens"),
-                    "_output_tokens": agent.get("output_tokens"),
-                    "_total_tokens": agent.get("total_tokens"),
-                }
-
-                if run_id:
-                    runs[run_id] = record
 
     # Discover standalone runs only at the root level.
     # Nested experiment runs are intentionally excluded here.
@@ -108,29 +270,36 @@ def discover_archive(runs_dir, provider=None, model=None):
             if not directory.is_dir() or directory.name == "experiments":
                 continue
 
-            path = directory / "result.json"
-            if not path.exists():
+            result_path = directory / "result.json"
+            if not result_path.is_file():
                 continue
 
-            record = load_json(path)
+            record = load_json(result_path)
+
+            if not isinstance(record, dict) or not record:
+                issues["unreadable_results"].append({
+                    "run_id": directory.name,
+                    "path": str(result_path),
+                })
+                continue
+
             run_id = record.get("run_id") or directory.name
-
-            if run_id in runs:
-                continue
-
             agent = record.get("agent_result") or {}
+
+            if not isinstance(agent, dict):
+                agent = {}
 
             record = {
                 **record,
                 "_source": "standalone",
                 "_experiment_id": None,
-                "_result_file": str(path),
+                "_result_file": str(result_path),
                 "_input_tokens": agent.get("input_tokens"),
                 "_output_tokens": agent.get("output_tokens"),
                 "_total_tokens": agent.get("total_tokens"),
             }
 
-            runs[run_id] = record
+            add_run(run_id, record)
 
     # Count missing metadata before applying filters.
     for record in runs.values():
@@ -169,6 +338,8 @@ def discover_archive(runs_dir, provider=None, model=None):
         "missing_provider": missing_provider,
         "missing_model": missing_model,
         "total_discovered": len(runs),
+        "inventory": inventory,
+        "issues": issues,
     }
 
 
@@ -184,33 +355,48 @@ def calculate_summary(runs):
             record[field]
             for record in records
             if isinstance(record.get(field), (int, float))
+            and not isinstance(record.get(field), bool)
         ]
         return sum(values) if values else None
 
-    execution_successes = sum(
-        record.get("agent_success") is True
+    execution_outcomes = [
+        record.get("agent_success")
         for record in records
-    )
+        if isinstance(record.get("agent_success"), bool)
+    ]
 
     evaluated = [
         record for record in records
-        if record.get("evaluation_passed") is not None
+        if isinstance(record.get("evaluation_passed"), bool)
     ]
 
     evaluation_passed = sum(
-        record.get("evaluation_passed") is True
+        record["evaluation_passed"] is True
         for record in evaluated
     )
 
-    end_to_end = sum(
-        record.get("end_to_end_success") is True
-        or (
-            record.get("end_to_end_success") is None
-            and record.get("agent_success") is True
-            and record.get("evaluation_passed") is True
-        )
-        for record in records
-    )
+    end_to_end_outcomes = []
+
+    for record in records:
+        explicit = record.get("end_to_end_success")
+
+        if isinstance(explicit, bool):
+            end_to_end_outcomes.append(explicit)
+            continue
+
+        if explicit is not None:
+            continue
+
+        agent_success = record.get("agent_success")
+        evaluation_passed_value = record.get("evaluation_passed")
+
+        if (
+            isinstance(agent_success, bool)
+            and isinstance(evaluation_passed_value, bool)
+        ):
+            end_to_end_outcomes.append(
+                agent_success and evaluation_passed_value
+            )
 
     durations = [
         (record.get("agent_result") or {}).get("duration_seconds")
@@ -220,14 +406,21 @@ def calculate_summary(runs):
     durations = [
         value for value in durations
         if isinstance(value, (int, float))
+        and not isinstance(value, bool)
     ]
 
     return {
         "runs": len(records),
-        "execution_successes": execution_successes,
+        "execution_successes": sum(
+            outcome is True for outcome in execution_outcomes
+        ),
+        "execution_evaluated": len(execution_outcomes),
         "evaluation_passed": evaluation_passed,
         "evaluated": len(evaluated),
-        "end_to_end": end_to_end,
+        "end_to_end": sum(
+            outcome is True for outcome in end_to_end_outcomes
+        ),
+        "end_to_end_evaluated": len(end_to_end_outcomes),
         "input_tokens": token_total("_input_tokens"),
         "output_tokens": token_total("_output_tokens"),
         "total_tokens": token_total("_total_tokens"),
@@ -305,15 +498,23 @@ def rate_style(successes, total):
 # ------------------------------------------------------------
 
 def build_kpi_cards(summary, experiment_count, color):
+    e2e_total = summary["end_to_end_evaluated"]
+    e2e_successes = summary["end_to_end"]
+
     e2e_style = (
-        f"bold {rate_style(summary['end_to_end'], summary['runs'])}"
-        if summary["runs"] else "bold white"
+        f"bold {rate_style(e2e_successes, e2e_total)}"
+        if e2e_total else "bold white"
     )
 
     items = [
         ("Recorded runs", str(summary["runs"]), "bold cyan", "bright_black"),
         ("Experiments", str(experiment_count), "bold white", "bright_black"),
-        ("E2E successes", str(summary["end_to_end"]), e2e_style, "bright_black"),
+        (
+            "E2E successes",
+            f"{e2e_successes}/{e2e_total}",
+            e2e_style,
+            "bright_black",
+        ),
         (
             "Total tokens",
             format_tokens(summary["total_tokens"]),
@@ -357,6 +558,52 @@ def build_token_table(summary):
     return table
 
 
+
+def build_success_table(summary):
+    table = make_table([
+        ("Outcome", {"style": "bold"}),
+        ("Successful", {"justify": "right"}),
+        ("Known outcomes", {"justify": "right"}),
+        ("Success rate", {"justify": "right"}),
+    ])
+
+    metrics = [
+        (
+            "Execution",
+            summary["execution_successes"],
+            summary["execution_evaluated"],
+        ),
+        (
+            "Evaluation",
+            summary["evaluation_passed"],
+            summary["evaluated"],
+        ),
+        (
+            "End-to-end",
+            summary["end_to_end"],
+            summary["end_to_end_evaluated"],
+        ),
+    ]
+
+    for label, successes, total in metrics:
+        percentage = (
+            f"{successes / total * 100:.1f}%"
+            if total else "N/A"
+        )
+
+        table.add_row(
+            label,
+            str(successes),
+            str(total),
+            Text(
+                percentage,
+                style=rate_style(successes, total),
+            ),
+        )
+
+    return table
+
+
 def build_condition_summary(runs):
     table = make_table([
         ("Condition", {"style": "bold"}),
@@ -372,17 +619,22 @@ def build_condition_summary(runs):
             if record.get("condition") == condition
         ]
 
-        execution = sum(
-            item.get("agent_success") is True for item in items
+        execution = [
+            item for item in items
+            if isinstance(item.get("agent_success"), bool)
+        ]
+
+        execution_successes = sum(
+            item["agent_success"] is True for item in execution
         )
 
         evaluated = [
             item for item in items
-            if item.get("evaluation_passed") is not None
+            if isinstance(item.get("evaluation_passed"), bool)
         ]
 
         passed = sum(
-            item.get("evaluation_passed") is True
+            item["evaluation_passed"] is True
             for item in evaluated
         )
 
@@ -390,14 +642,15 @@ def build_condition_summary(runs):
             item["_total_tokens"]
             for item in items
             if isinstance(item.get("_total_tokens"), (int, float))
+            and not isinstance(item.get("_total_tokens"), bool)
         )
 
         table.add_row(
             condition.capitalize(),
             str(len(items)),
             Text(
-                f"{execution}/{len(items)}",
-                style=rate_style(execution, len(items)),
+                f"{execution_successes}/{len(execution)}",
+                style=rate_style(execution_successes, len(execution)),
             ),
             Text(
                 f"{passed}/{len(evaluated)}",
@@ -411,6 +664,7 @@ def build_condition_summary(runs):
 
 def build_experiment_table(experiments):
     table = make_table([
+        ("Date", {"no_wrap": True}),
         ("Experiment ID", {"style": "bold", "no_wrap": True}),
         ("Task", {"overflow": "fold"}),
         ("Provider", {}),
@@ -422,12 +676,18 @@ def build_experiment_table(experiments):
     if not experiments:
         table.add_row(
             Text("No experiments recorded", style="dim"),
-            "", "", "", "", "",
+            "", "", "", "", "", "",
         )
         return table
 
-    for item in experiments:
+    ordered = sorted(
+        experiments,
+        key=lambda item: timestamp_sort_key(item.get("started_at")),
+    )
+
+    for item in ordered:
         table.add_row(
+            format_timestamp(item.get("started_at")),
             Text(str(item["id"])[:12]),
             Text(str(item["task"])),
             Text(str(item["provider"])),
@@ -438,9 +698,9 @@ def build_experiment_table(experiments):
 
     return table
 
-
 def build_run_table(runs):
     table = make_table([
+        ("Date", {"no_wrap": True}),
         ("Run ID", {"style": "bold", "no_wrap": True}),
         ("Source", {}),
         ("Task", {"overflow": "fold"}),
@@ -453,34 +713,40 @@ def build_run_table(runs):
     if not runs:
         table.add_row(
             Text("No runs recorded", style="dim"),
-            "", "", "", "", "", "",
+            "", "", "", "", "", "", "",
         )
         return table
 
-    for run_id, record in sorted(runs.items(), key=lambda item: str(item[0])):
-        e2e = record.get("end_to_end_success")
+    ordered = sorted(
+        runs.items(),
+        key=lambda item: (
+            timestamp_sort_key(item[1].get("started_at")),
+            str(item[0]),
+        ),
+    )
 
-        if e2e is None:
-            e2e = (
-                record.get("agent_success") is True
-                and record.get("evaluation_passed") is True
-            )
+    for run_id, record in ordered:
+        outcome = end_to_end_outcome(record)
+
+        if outcome is True:
+            outcome_label = Text("PASS", style="bold green")
+        elif outcome is False:
+            outcome_label = Text("FAIL", style="bold red")
+        else:
+            outcome_label = Text("Unknown", style="dim")
 
         table.add_row(
+            format_timestamp(record.get("started_at")),
             Text(str(run_id)[:12]),
             Text(str(record.get("_source", "Unknown"))),
             Text(str(record.get("task_id", "Unknown"))),
             Text(str(record.get("condition") or "Unknown")),
             Text(str(record.get("provider") or "Unknown")),
             Text(str(record.get("model") or "Unknown")),
-            Text(
-                "PASS" if e2e else "FAIL",
-                style="bold green" if e2e else "bold red",
-            ),
+            outcome_label,
         )
 
     return table
-
 
 def build_failure_table(runs):
     failures = {}
@@ -514,39 +780,110 @@ def build_failure_table(runs):
     return table
 
 
+
+def build_inventory_table(archive):
+    inventory = archive["inventory"]
+
+    table = make_table([
+        ("Artifact", {"style": "bold"}),
+        ("Count", {"justify": "right"}),
+    ])
+
+    labels = [
+        ("Experiment directories", "experiment_directories"),
+        ("Experiment records", "experiment_records"),
+        ("Experiment manifests", "manifests"),
+        ("Result files", "result_files"),
+        ("Prompt files", "prompts"),
+        ("Workspaces", "workspaces"),
+    ]
+
+    for label, key in labels:
+        table.add_row(label, str(inventory.get(key, 0)))
+
+    return table
+
+
 def build_coverage(archive, run_count):
     notes = []
+    runs = archive["runs"]
+    issues = archive["issues"]
+
+    missing_conditions = sum(
+        not record.get("condition")
+        for record in runs.values()
+    )
+
+    missing_timestamps = sum(
+        parse_timestamp(record.get("started_at")) is None
+        for record in runs.values()
+    )
+
+    if missing_conditions:
+        notes.append(
+            f"{missing_conditions} selected runs lack condition metadata; "
+            "they are excluded from the three-condition comparison."
+        )
+
+    if missing_timestamps:
+        notes.append(
+            f"{missing_timestamps} selected runs have missing or invalid timestamps."
+        )
 
     if archive["missing_provider"]:
         notes.append(
-            f"{archive['missing_provider']} historical runs lack provider metadata."
+            f"{archive['missing_provider']} archive runs lack provider metadata."
         )
 
     if archive["missing_model"]:
         notes.append(
-            f"{archive['missing_model']} historical runs lack model metadata."
+            f"{archive['missing_model']} archive runs lack model metadata."
         )
 
     if archive["total_discovered"] > run_count:
         notes.append(
-            f"{archive['total_discovered'] - run_count} runs excluded by filters."
+            f"{archive['total_discovered'] - run_count} runs excluded by provider/model filters."
         )
 
+    issue_labels = [
+        ("Missing result files", "missing_results"),
+        ("Unreadable result files", "unreadable_results"),
+        ("Duplicate run IDs", "duplicate_run_ids"),
+        ("Invalid experiment records", "invalid_experiments"),
+    ]
+
+    for label, key in issue_labels:
+        count = len(issues.get(key, []))
+        if count:
+            notes.append(f"{count} {label.lower()} detected.")
+
     if notes:
+        content = Group(
+            Text("Selected-run coverage and archive-wide discovery checks",
+                 style="dim"),
+            *(Text(f"• {note}", style="yellow") for note in notes),
+        )
+
         return Panel(
-            Group(*(Text(note, style="yellow") for note in notes)),
-            title="[bold]Data coverage[/bold]",
+            content,
+            title="[bold]Data coverage and discovery issues[/bold]",
             title_align="left",
             border_style="yellow",
             box=box.ROUNDED,
             padding=(0, 1),
         )
 
-    return Text(
-        "No missing provider/model metadata detected.",
-        style="dim",
+    return Panel(
+        Text(
+            "No missing metadata or discovery issues detected.",
+            style="dim",
+        ),
+        title="[bold]Data coverage and discovery issues[/bold]",
+        title_align="left",
+        border_style="green",
+        box=box.ROUNDED,
+        padding=(0, 1),
     )
-
 
 def build_header(provider, model, color):
     title = Text()
@@ -617,12 +954,20 @@ def display_archive_report(
         Text(""),
         kpis,
         Text(""),
+        section("Overall success rates", build_success_table(summary)),
         grid_row(console, tokens, failures, narrow, inner),
         section("Condition breakdown", build_condition_summary(runs)),
-        section("Experiment history", build_experiment_table(experiments)),
         section(
-            "Standalone and experiment run history",
+            "Experiment history (chronological)",
+            build_experiment_table(experiments),
+        ),
+        section(
+            "Standalone and experiment run history (chronological)",
             build_run_table(runs),
+        ),
+        section(
+            "Archive-wide artifact inventory",
+            build_inventory_table(archive),
         ),
         Text(""),
         build_coverage(archive, len(runs)),
