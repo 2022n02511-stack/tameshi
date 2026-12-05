@@ -6,7 +6,10 @@ from skilltest.experiment import run_experiment
 from skilltest.task_loader import load_task
 from skilltest.adapters.groq import GroqAdapter
 from skilltest.adapters.gemini import GeminiAdapter
+
 from skilltest.usage_report import display_usage_report
+from skilltest.archive_report import display_archive_report
+
 from skilltest.artifact_report import (
     display_experiment_artifacts,
     display_run_artifacts,
@@ -21,7 +24,8 @@ def main():
     parser.add_argument(
         "--provider",
         choices=["groq", "gemini"],
-        required=True,
+        default=None,
+        help="Provider to use, or an optional archive filter",
     )
 
     parser.add_argument(
@@ -32,7 +36,7 @@ def main():
     parser.add_argument(
         "--model",
         default=None,
-        help="Model ID to use",
+        help="Model ID to use, or an optional archive filter",
     )
 
     parser.add_argument(
@@ -50,6 +54,12 @@ def main():
         "--usage",
         action="store_true",
         help="Display historical usage for the selected provider and model",
+    )
+
+    parser.add_argument(
+        "--archive",
+        action="store_true",
+        help="Display the global archive report",
     )
 
     parser.add_argument(
@@ -95,14 +105,36 @@ def main():
 
     args = parser.parse_args()
 
-        # Artifact inspection does not require provider credentials.
+    # --------------------------------------------------------
+    # Report-only commands
+    # These do not require provider credentials or API access.
+    # --------------------------------------------------------
+
+    # Global archive report.
+    if args.archive:
+        if args.experiment_details or args.run_details or args.usage:
+            parser.error(
+                "--archive cannot be combined with other report commands"
+            )
+
+        display_archive_report(
+            runs_dir=args.runs_dir,
+            provider=args.provider,
+            model=args.model,
+        )
+        return
+
+    # Artifact report validation.
     if args.experiment_details and args.run_details:
         parser.error(
             "--experiment-details and --run-details cannot be used together"
         )
 
     if args.experiment_details:
-        from pathlib import Path
+        if args.usage:
+            parser.error(
+                "--experiment-details cannot be combined with --usage"
+            )
 
         display_experiment_artifacts(
             runs_dir=args.runs_dir,
@@ -112,6 +144,11 @@ def main():
         return
 
     if args.run_details:
+        if args.usage:
+            parser.error(
+                "--run-details cannot be combined with --usage"
+            )
+
         display_run_artifacts(
             runs_dir=args.runs_dir,
             run_id=args.run_details,
@@ -120,8 +157,10 @@ def main():
         return
 
     # Model-wide usage report.
-    # This does not require provider credentials or API access.
     if args.usage:
+        if not args.provider:
+            parser.error("--provider is required with --usage")
+
         if not args.model:
             parser.error("--model is required with --usage")
 
@@ -131,6 +170,16 @@ def main():
             model=args.model,
         )
         return
+
+    # --------------------------------------------------------
+    # Benchmark commands
+    # These require a provider.
+    # --------------------------------------------------------
+
+    if not args.provider:
+        parser.error(
+            "--provider is required unless using a report-only command"
+        )
 
     # Initialize the selected provider.
     if args.provider == "groq":
@@ -164,7 +213,7 @@ def main():
                 f"Model '{args.model}' is not available "
                 f"through your {args.provider.capitalize()} account. "
                 "Run with --list-models to see available models."
-            )     
+            )
 
     # Load the benchmark task.
     task = load_task(args.task)
