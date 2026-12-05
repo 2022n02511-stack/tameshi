@@ -6,7 +6,10 @@ MAX_FILE_SIZE = 1_000_000
 
 
 def resolve_path(workspace: Path, relative_path: str) -> Path:
-    root = workspace.resolve()
+    if not isinstance(relative_path, str) or not relative_path:
+        raise ValueError("Path must be a non-empty string")
+
+    root = Path(workspace).resolve()
     target = (root / relative_path).resolve()
 
     if not target.is_relative_to(root):
@@ -45,6 +48,10 @@ def write_file(
     relative_path: str,
     content: str,
 ) -> str:
+
+    if not isinstance(content, str):
+        raise ValueError("File content must be a string")
+    
     target = resolve_path(workspace, relative_path)
 
     if target.exists() and not target.is_file():
@@ -65,6 +72,14 @@ def edit_file(
     old_text: str,
     new_text: str,
 ) -> str:
+
+
+    if not isinstance(old_text, str) or not old_text:
+        raise ValueError("old_text must be a non-empty string")
+
+    if not isinstance(new_text, str):
+        raise ValueError("new_text must be a string")
+    
     content = read_file(workspace, relative_path)
 
     occurrences = content.count(old_text)
@@ -97,9 +112,21 @@ def search_files(
     if not query:
         raise ValueError("Search query cannot be empty")
 
+
+    if not isinstance(max_results, int) or isinstance(max_results, bool):
+        raise ValueError("max_results must be an integer")
+
+    if max_results < 1:
+        raise ValueError("max_results must be at least 1")
+
     results = []
 
-    for path in sorted(target.rglob("*")):
+    try:
+        paths = sorted(target.rglob("*"))
+    except OSError:
+        raise
+
+    for path in paths:
         if not path.is_file():
             continue
 

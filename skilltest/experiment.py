@@ -167,41 +167,60 @@ def run_experiment(
 
     rng = random.Random(seed)
 
-    for repetition in range(1, repetitions + 1):
-        conditions = list(CONDITIONS)
-        rng.shuffle(conditions)
+    try:
+        for repetition in range(1, repetitions + 1):
+            conditions = list(CONDITIONS)
+            rng.shuffle(conditions)
 
-        for condition in conditions:
-            context_file = None
+            for condition in conditions:
+                context_file = None
 
-            if condition == "skill":
-                context_file = skill_file
+                if condition == "skill":
+                    context_file = skill_file
 
-            elif condition == "control":
-                context_file = control_file
+                elif condition == "control":
+                    context_file = control_file
 
-            print(
-                f"\nExperiment {experiment_id[:8]} | "
-                f"Trial {repetition}/{repetitions} | "
-                f"Condition: {condition}"
+                print(
+                    f"\nExperiment {experiment_id[:8]} | "
+                    f"Trial {repetition}/{repetitions} | "
+                    f"Condition: {condition}"
+                )
+
+                result = run_task(
+                    task=task,
+                    adapter=adapter,
+                    provider=provider,
+                    runs_dir=experiment_directory / "runs",
+                    condition=condition,
+                    context_file=context_file,
+                )
+
+                results.append(result)
+
+                execution_order.append({
+                    "trial": repetition,
+                    "condition": condition,
+                    "run_id": result.run_id,
+                })
+
+    except BaseException as error:
+        manifest["status"] = "failed"
+        manifest["execution_order"] = execution_order
+        manifest["error"] = {
+            "type": type(error).__name__,
+            "message": str(error),
+        }
+
+        try:
+            manifest_file.write_text(
+                json.dumps(manifest, indent=2),
+                encoding="utf-8",
             )
+        except OSError:
+            pass
 
-            result = run_task(
-                task=task,
-                adapter=adapter,
-                provider=provider,
-                runs_dir=experiment_directory / "runs",
-                condition=condition,
-                context_file=context_file,
-            )
-
-            results.append(result)
-
-            execution_order.append({
-                "trial": repetition,
-                "condition": condition,
-                "run_id": result.run_id,
-            })
+        raise
 
     manifest["status"] = "completed"
     manifest["execution_order"] = execution_order
@@ -209,7 +228,7 @@ def run_experiment(
     manifest_file.write_text(
         json.dumps(manifest, indent=2),
         encoding="utf-8",
-    )        
+    )      
 
     summary = summarize_results(results)
 

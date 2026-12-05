@@ -14,6 +14,12 @@ from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
 )
+from openai import (
+    OpenAI,
+    APITimeoutError,
+    APIConnectionError,
+    APIStatusError,
+)
 
 MAX_TOOL_CALLS = 10
 
@@ -24,16 +30,19 @@ VALID_TOOL_NAMES = {
 def classify_groq_error(error):
     message = str(error).lower()
 
+    if isinstance(error, (TimeoutError, APITimeoutError)):
+        return "timeout"
+
+    if "timeout" in message or "timed out" in message:
+        return "timeout"
+
     if "attempted to call tool" in message or "not in request.tools" in message:
         return "invalid_tool_name"
 
     if "failed to parse tool call arguments" in message or "tool_use_failed" in message:
         return "malformed_tool_call"
 
-    if "timeout" in message or "timed out" in message:
-        return "timeout"
-
-    if getattr(error, "status_code", None) is not None:
+    if isinstance(error, (APIConnectionError, APIStatusError)):
         return "provider_api_error"
 
     return "agent_error"

@@ -33,10 +33,26 @@ def load_task(task_dir: Path) -> BenchmarkTask:
     manifest_path = task_dir / "task.json"
 
     if not manifest_path.is_file():
-        raise FileNotFoundError("task.json not found")
+        raise FileNotFoundError(
+            f"Task manifest not found: {manifest_path}"
+        )
 
-    with manifest_path.open("r", encoding="utf-8") as file:
-        data = json.load(file)
+    try:
+        with manifest_path.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"Invalid JSON in {manifest_path}: {error}"
+        ) from error
+
+    except UnicodeDecodeError as error:
+        raise ValueError(
+            f"Task manifest is not valid UTF-8: {manifest_path}"
+        ) from error
+
+    if not isinstance(data, dict):
+        raise ValueError("Task manifest must contain a JSON object")
 
     required_fields = {
         "id",

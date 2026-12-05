@@ -1,7 +1,6 @@
-
 import os
 from time import perf_counter
-
+from google.genai import errors as genai_errors
 from google import genai
 from google.genai import types
 
@@ -16,6 +15,23 @@ from skilltest.tool_registry import (
 )
 
 MAX_TOOL_CALLS = 10
+
+def classify_gemini_error(error):
+    message = str(error).lower()
+
+    if isinstance(error, TimeoutError) or "timeout" in message or "timed out" in message:
+        return "timeout"
+
+    if "attempted to call tool" in message or "not in request.tools" in message:
+        return "invalid_tool_name"
+
+    if "failed to parse tool call arguments" in message or "tool_use_failed" in message:
+        return "malformed_tool_call"
+
+    if isinstance(error, genai_errors.APIError):
+        return "provider_api_error"
+
+    return "agent_error"
 
 
 def convert_tools_to_gemini():
@@ -258,4 +274,5 @@ class GeminiAdapter:
                 total_tokens=total_tokens if usage_reported else None,
                 duration_seconds=perf_counter() - started_at,
                 tool_calls=tool_call_records,
+                failure_category=classify_gemini_error(exc),
             )

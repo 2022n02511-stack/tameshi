@@ -89,4 +89,7 @@ def execute_registered_tool(
     if tool_name not in available_tools:
         raise ValueError(f"Unknown tool: {tool_name}")
 
+    if not isinstance(arguments, dict):
+        raise ValueError("Tool arguments must be a dictionary")
+
     return execute_tool(tool_name, arguments, workspace)

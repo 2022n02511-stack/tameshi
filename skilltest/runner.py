@@ -56,8 +56,10 @@ def run_evaluator(
     workspace: Path,
 ) -> tuple[bool, str, str | None]:
 
+    import os
+
     environment = {
-        **__import__("os").environ,
+        **os.environ,
         "SKILLTEST_WORKSPACE": str(workspace.resolve()),
     }
 
@@ -76,6 +78,8 @@ def run_evaluator(
             env=environment,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=task.timeout_seconds,
         )
 
@@ -91,13 +95,21 @@ def run_evaluator(
 
     except subprocess.TimeoutExpired as error:
         output = error.stdout or ""
+
         if isinstance(output, bytes):
-            output = output.decode(errors="replace")
+            output = output.decode("utf-8", errors="replace")
 
         return (
             False,
             output,
             f"Evaluator timed out after {task.timeout_seconds} seconds",
+        )
+
+    except OSError as error:
+        return (
+            False,
+            "",
+            f"Could not execute evaluator: {type(error).__name__}: {error}",
         )
 
 def build_condition_prompt(
