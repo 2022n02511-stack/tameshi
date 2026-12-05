@@ -12,17 +12,16 @@ from rich.text import Text
 
 from skilltest.charts import (
     PROVIDER_COLORS,
+    PROVIDER_PALETTES,
+    DEFAULT_PROVIDER_PALETTE,
     format_tokens,
     render_bar,
+    DEFAULT_PROVIDER_COLOR
 )
 
 
 NARROW_WIDTH = 100
 
-PROVIDER_PALETTES = {
-    "groq": ["#3A2415", "#8A4B16", "#C46A1B", "#E58A35", "#FFC078"],
-    "gemini": ["#172B4D", "#174EA6", "#1967D2", "#4285F4", "#AECBFA"],
-}
 
 
 # ------------------------------------------------------------------ data
@@ -168,7 +167,10 @@ def rate_style(value):
 # --------------------------------------------------------------- heatmap
 
 def render_heatmap(daily_totals, provider, weeks=12):
-    palette = PROVIDER_PALETTES.get(provider, PROVIDER_PALETTES["groq"])
+    palette = PROVIDER_PALETTES.get(
+        provider,
+        DEFAULT_PROVIDER_PALETTE,
+    )
 
     today = date.today()
     start = today - timedelta(days=today.weekday()) - timedelta(weeks=weeks - 1)
@@ -388,7 +390,7 @@ def display_usage_report(
     summary = build_summary(records)
     daily, undated_runs = get_daily_usage(records)
 
-    color = PROVIDER_COLORS.get(provider, "white")
+    color = PROVIDER_COLORS.get(provider, DEFAULT_PROVIDER_COLOR)
 
     narrow = console.width < NARROW_WIDTH
     inner = console.width - 6  # outer border + padding

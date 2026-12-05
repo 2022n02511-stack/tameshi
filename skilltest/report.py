@@ -11,30 +11,17 @@ from rich.text import Text
 
 from skilltest.charts import (
     PROVIDER_COLORS,
+    PROVIDER_PALETTES,
+    DEFAULT_PROVIDER_PALETTE,
     format_tokens,
     render_bar,
+    DEFAULT_PROVIDER_COLOR
 )
 
 
 CONDITIONS = ("baseline", "skill", "control")
 NARROW_WIDTH = 100
 
-PROVIDER_PALETTES = {
-    "groq": [
-        "#431407",
-        "#9A3412",
-        "#C2410C",
-        "#F97316",
-        "#FDBA74",
-    ],
-    "gemini": [
-        "#172B4D",
-        "#174EA6",
-        "#1967D2",
-        "#4285F4",
-        "#AECBFA",
-    ],
-}
 
 
 # ------------------------------------------------------------------ data
@@ -210,7 +197,10 @@ def rate_style(value):
 def render_github_heatmap(daily_totals, provider="groq", weeks=12):
     """GitHub-style heatmap. Returns a single renderable."""
 
-    palette = PROVIDER_PALETTES.get(provider, PROVIDER_PALETTES["groq"])
+    palette = PROVIDER_PALETTES.get(
+        provider,
+        DEFAULT_PROVIDER_PALETTE,
+    )
 
     today = date.today()
     start = today - timedelta(days=today.weekday()) - timedelta(weeks=weeks - 1)
@@ -465,7 +455,7 @@ def display_experiment_report(experiment_file, console=None):
         raise ValueError(f"Could not read experiment: {experiment_file}")
 
     provider = experiment.get("provider", "unknown").lower()
-    color = PROVIDER_COLORS.get(provider, "white")
+    color = PROVIDER_COLORS.get(provider, DEFAULT_PROVIDER_COLOR)
 
     details = load_run_details(experiment)
     metrics = {c: get_metrics(experiment, c, details) for c in CONDITIONS}

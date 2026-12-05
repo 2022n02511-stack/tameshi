@@ -1,14 +1,65 @@
 from datetime import date, timedelta
 from typing import Mapping, Sequence
 
+DEFAULT_PROVIDER_COLOR = "#A1A1AA"
+
 
 SPARK_CHARS = "▁▂▃▄▅▆▇█"
 HEAT_CHARS = " ░▒▓█"
 
 PROVIDER_COLORS = {
-    "groq": "#F97316",   # Orange
-    "gemini": "#4285F4", # Blue
+    "groq": "#F97316",
+    "gemini": "#4285F4",
+    "openai": "#10A37F",
+    "claude": "#D97757",
+    "mistral": "#E10500",
 }
+
+PROVIDER_PALETTES = {
+    "groq": [
+        "#431407",
+        "#9A3412",
+        "#C2410C",
+        "#F97316",
+        "#FDBA74",
+    ],
+    "gemini": [
+        "#172B4D",
+        "#174EA6",
+        "#1967D2",
+        "#4285F4",
+        "#AECBFA",
+    ],
+    "openai": [
+        "#073B30",
+        "#08745A",
+        "#0B8F6B",
+        "#10A37F",
+        "#7EDCC0",
+    ],
+    "claude": [
+        "#44251D",
+        "#87432F",
+        "#B85B40",
+        "#D97757",
+        "#F0B49A",
+    ],
+    "mistral": [
+        "#4A0808",
+        "#920D0D",
+        "#C51616",
+        "#E10500",
+        "#FF8A80",
+    ],
+}
+
+DEFAULT_PROVIDER_PALETTE = [
+    "#27272A",
+    "#52525B",
+    "#71717A",
+    "#A1A1AA",
+    "#D4D4D8",
+]
 
 
 def format_tokens(value: int | float | None) -> str:

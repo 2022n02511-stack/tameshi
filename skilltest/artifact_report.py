@@ -7,7 +7,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from skilltest.charts import PROVIDER_COLORS
+from skilltest.charts import PROVIDER_COLORS, DEFAULT_PROVIDER_COLOR
 
 
 NARROW_WIDTH = 100
@@ -479,7 +479,7 @@ def display_experiment_artifacts(
     manifest = load_json(experiment_dir / "experiment_manifest.json")
 
     provider = str(experiment.get("provider", "unknown")).lower()
-    color = PROVIDER_COLORS.get(provider, "white")
+    color = PROVIDER_COLORS.get(provider, DEFAULT_PROVIDER_COLOR)
 
     narrow = console.width < NARROW_WIDTH
     inner = console.width - 6  # outer border + padding

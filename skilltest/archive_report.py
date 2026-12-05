@@ -8,8 +8,11 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from skilltest.charts import PROVIDER_COLORS, format_tokens
-
+from skilltest.charts import (
+    PROVIDER_COLORS,
+    DEFAULT_PROVIDER_COLOR,
+    format_tokens,
+)
 
 CONDITIONS = ("baseline", "skill", "control")
 NARROW_WIDTH = 100
@@ -934,7 +937,11 @@ def display_archive_report(
     experiments = archive["experiments"]
     summary = calculate_summary(runs)
 
-    color = PROVIDER_COLORS.get(str(provider).lower(), "cyan") if provider else "cyan"
+    color = (
+        PROVIDER_COLORS.get(str(provider).lower(), DEFAULT_PROVIDER_COLOR)
+        if provider
+        else DEFAULT_PROVIDER_COLOR
+    )
 
     narrow = console.width < NARROW_WIDTH
     inner = console.width - 6  # outer border + padding
