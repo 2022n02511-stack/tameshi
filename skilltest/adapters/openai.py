@@ -1,0 +1,283 @@
+
+import json
+import os
+from time import perf_counter
+
+from openai import (
+    OpenAI,
+    APITimeoutError,
+    APIConnectionError,
+    APIStatusError,
+)
+
+from skilltest.adapters.base import (
+    AgentTask,
+    AgentResult,
+    ToolCallRecord,
+)
+from skilltest.tool_registry import (
+    TOOL_DEFINITIONS,
+    execute_registered_tool,
+)
+
+
+
+VALID_TOOL_NAMES = {
+    tool["name"] for tool in TOOL_DEFINITIONS
+}
+
+
+def classify_openai_error(error):
+    message = str(error).lower()
+
+    if isinstance(error, (TimeoutError, APITimeoutError)):
+        return "timeout"
+
+    if "timeout" in message or "timed out" in message:
+        return "timeout"
+
+    if (
+        "attempted to call tool" in message
+        or "not in request.tools" in message
+        or "unknown tool name" in message
+    ):
+        return "invalid_tool_name"
+
+    if (
+        "failed to parse tool call arguments" in message
+        or "tool_use_failed" in message
+    ):
+        return "malformed_tool_call"
+
+    if isinstance(error, (APIConnectionError, APIStatusError)):
+        return "provider_api_error"
+
+    return "agent_error"
+
+
+def convert_tools_to_openai():
+    openai_tools = []
+
+    for tool in TOOL_DEFINITIONS:
+        properties = {}
+        required = []
+
+        for name, definition in tool["parameters"].items():
+            properties[name] = {
+                "type": definition["type"],
+                "description": definition.get("description", ""),
+            }
+
+            if definition["required"]:
+                required.append(name)
+
+        openai_tools.append({
+            "type": "function",
+            "function": {
+                "name": tool["name"],
+                "description": tool["description"],
+                "parameters": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                },
+            },
+        })
+
+    return openai_tools
+
+
+class OpenAIAdapter:
+    def __init__(
+        self,
+        model: str = "gpt-4o-mini",
+        max_tool_calls: int = 10,
+    ):
+        if max_tool_calls < 0:
+            raise ValueError("max_tool_calls cannot be negative")
+
+        api_key = os.environ.get("OPENAI_API_KEY")
+
+        if not api_key:
+            raise RuntimeError(
+                "OPENAI_API_KEY environment variable is not set"
+            )
+
+        self.client = OpenAI(api_key=api_key)
+        self.model = model
+        self.max_tool_calls = max_tool_calls
+
+    def list_models(self) -> list[str]:
+        """Return models available through this OpenAI account."""
+        response = self.client.models.list()
+
+        return sorted(model.id for model in response.data)
+
+    def run(self, task: AgentTask) -> AgentResult:
+        started_at = perf_counter()
+        tool_call_records = []
+
+        input_tokens = 0
+        output_tokens = 0
+        total_tokens = 0
+        usage_reported = False
+
+        try:
+            messages = [
+                {"role": "user", "content": task.prompt}
+            ]
+
+            tool_calls_used = 0
+
+            while tool_calls_used < self.max_tool_calls:
+                response = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    tools=convert_tools_to_openai(),
+                    tool_choice="auto",
+                )
+
+                if response.usage:
+                    usage_reported = True
+                    input_tokens += response.usage.prompt_tokens or 0
+                    output_tokens += response.usage.completion_tokens or 0
+                    total_tokens += response.usage.total_tokens or 0
+
+                message = response.choices[0].message
+
+                if not message.tool_calls:
+                    return AgentResult(
+                        response=message.content or "",
+                        success=True,
+                        input_tokens=input_tokens if usage_reported else None,
+                        output_tokens=output_tokens if usage_reported else None,
+                        total_tokens=total_tokens if usage_reported else None,
+                        duration_seconds=perf_counter() - started_at,
+                        tool_calls=tool_call_records,
+                    )
+
+                messages.append({
+                    "role": "assistant",
+                    "content": message.content,
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {
+                                "name": call.function.name,
+                                "arguments": call.function.arguments,
+                            },
+                        }
+                        for call in message.tool_calls
+                    ],
+                })
+
+                for tool_call in message.tool_calls:
+                    tool_name = tool_call.function.name
+                    arguments = {}
+                    tool_started_at = perf_counter()
+
+                    try:
+                        if tool_calls_used >= self.max_tool_calls:
+                            raise ValueError(
+                                "Tool-call limit reached; call was not executed"
+                            )
+
+                        tool_calls_used += 1
+
+                        if tool_name not in VALID_TOOL_NAMES:
+                            raise ValueError(
+                                f"Unknown tool name: {tool_name}"
+                            )
+
+                        arguments = json.loads(
+                            tool_call.function.arguments
+                        )
+
+                        if not isinstance(arguments, dict):
+                            raise ValueError(
+                                "Tool arguments must be a JSON object"
+                            )
+
+                        tool_result = execute_registered_tool(
+                            tool_name,
+                            arguments,
+                            task.workspace,
+                        )
+
+                        result = {
+                            "success": True,
+                            "result": tool_result,
+                        }
+
+                    except Exception as exc:
+                        result = {
+                            "success": False,
+                            "error": str(exc),
+                        }
+
+                    tool_duration = perf_counter() - tool_started_at
+
+                    tool_call_records.append(
+                        ToolCallRecord(
+                            name=tool_name,
+                            arguments=arguments,
+                            success=result["success"],
+                            duration_seconds=tool_duration,
+                            error=result.get("error"),
+                        )
+                    )
+
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "content": json.dumps(
+                            result,
+                            ensure_ascii=False,
+                            default=str,
+                        ),
+                    })
+
+            # Tool-call limit reached. Ask the model to finish.
+            messages.append({
+                "role": "user",
+                "content": (
+                    "You have reached the tool-call limit. "
+                    "Do not request more tools. Give your final response "
+                    "using the information already available."
+                ),
+            })
+
+            final_response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+            )
+
+            if final_response.usage:
+                usage_reported = True
+                input_tokens += final_response.usage.prompt_tokens or 0
+                output_tokens += final_response.usage.completion_tokens or 0
+                total_tokens += final_response.usage.total_tokens or 0
+
+            return AgentResult(
+                response=final_response.choices[0].message.content or "",
+                success=True,
+                input_tokens=input_tokens if usage_reported else None,
+                output_tokens=output_tokens if usage_reported else None,
+                total_tokens=total_tokens if usage_reported else None,
+                duration_seconds=perf_counter() - started_at,
+                tool_calls=tool_call_records,
+            )
+
+        except Exception as exc:
+            return AgentResult(
+                response="",
+                success=False,
+                error=str(exc),
+                failure_category=classify_openai_error(exc),
+                input_tokens=input_tokens if usage_reported else None,
+                output_tokens=output_tokens if usage_reported else None,
+                total_tokens=total_tokens if usage_reported else None,
+                duration_seconds=perf_counter() - started_at,
+                tool_calls=tool_call_records,
+            )
