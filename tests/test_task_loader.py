@@ -4,10 +4,11 @@ import json
 import pytest
 
 from skilltest.task_loader import load_task
+from skilltest.paths import get_default_task_dir
 
 
 def test_load_task():
-    task = load_task("tasks/hello_world")
+    task = load_task(get_default_task_dir())
 
     assert task.id == "hello_world"
     assert task.timeout_seconds == 30

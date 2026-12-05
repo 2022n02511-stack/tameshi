@@ -9,7 +9,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 from skilltest.adapters.base import AgentTask, AgentResult
 from skilltest.task_loader import BenchmarkTask
-
+from skilltest.paths import get_default_runs_dir
 
 @dataclass
 class BenchmarkRunResult:
@@ -159,12 +159,12 @@ def run_task(
     task: BenchmarkTask,
     adapter,
     provider: str,
-    runs_dir: Path = Path("runs"),
+    runs_dir: Path | None = None,
     condition: str = "baseline",
     context_file: Path | None = None,
 ) -> BenchmarkRunResult:
 
-    runs_dir = Path(runs_dir)
+    runs_dir = Path(runs_dir) if runs_dir is not None else get_default_runs_dir()
     run_id = uuid.uuid4().hex
     started_at = datetime.now(timezone.utc).isoformat()
     model = adapter.model

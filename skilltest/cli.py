@@ -6,7 +6,7 @@ from skilltest.experiment import run_experiment
 from skilltest.task_loader import load_task
 from skilltest.adapters.groq import GroqAdapter
 from skilltest.adapters.gemini import GeminiAdapter
-
+from skilltest.paths import get_default_task_dir, get_default_runs_dir
 from skilltest.usage_report import display_usage_report
 from skilltest.archive_report import display_archive_report
 from skilltest.export_report import (
@@ -35,7 +35,7 @@ def main():
 
     parser.add_argument(
         "--task",
-        default="tasks/hello_world",
+        default=str(get_default_task_dir()),
     )
 
     parser.add_argument(
@@ -46,7 +46,7 @@ def main():
 
     parser.add_argument(
         "--runs-dir",
-        default="runs",
+        default=str(get_default_runs_dir()),
     )
 
     parser.add_argument(

@@ -1,0 +1,27 @@
+
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tameshi"
+version = "0.1.0"
+description = "A benchmark and evaluation framework for AI agents"
+requires-python = ">=3.10"
+dependencies = [
+    "google-genai>=1.0.0",
+    "openai>=1.0.0",
+    "rich>=13.0.0",
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+tameshi = "skilltest.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["skilltest*"]
+
+[tool.setuptools.package-data]
+skilltest = [
+    "resources/**/*",
+]

@@ -3,7 +3,7 @@ import json
 import random
 import uuid
 from pathlib import Path
-
+from skilltest.paths import get_default_runs_dir
 from skilltest.runner import run_task
 from skilltest.task_loader import BenchmarkTask
 import hashlib
@@ -102,7 +102,7 @@ def run_experiment(
     skill_file: Path,
     control_file: Path,
     repetitions: int = 5,
-    runs_dir: Path = Path("runs"),
+    runs_dir: Path | None = None,
     seed: int = 42,
 ):
     if repetitions < 1:
@@ -128,6 +128,12 @@ def run_experiment(
     ).hexdigest()
 
     experiment_id = uuid.uuid4().hex
+
+    runs_dir = (
+        Path(runs_dir)
+        if runs_dir is not None
+        else get_default_runs_dir()
+    )
 
     experiment_directory = (
         Path(runs_dir).resolve() / "experiments" / experiment_id

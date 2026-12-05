@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 from datetime import datetime
-
+from skilltest.paths import get_default_runs_dir
 from rich import box
 from rich.console import Console, Group
 from rich.panel import Panel
@@ -914,12 +914,15 @@ def build_header(provider, model, color):
 # ------------------------------------------------------------
 
 def display_archive_report(
-    runs_dir="runs",
+    runs_dir=None,
     provider=None,
     model=None,
     console=None,
 ):
     console = console or Console()
+
+    if runs_dir is None:
+        runs_dir = get_default_runs_dir()
 
     archive = discover_archive(
         runs_dir,
