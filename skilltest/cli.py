@@ -6,6 +6,9 @@ from skilltest.experiment import run_experiment
 from skilltest.task_loader import load_task
 from skilltest.adapters.groq import GroqAdapter
 from skilltest.adapters.gemini import GeminiAdapter
+from skilltest.adapters.openai import OpenAIAdapter
+from skilltest.adapters.claude import ClaudeAdapter
+from skilltest.adapters.mistral import MistralAdapter
 from skilltest.paths import get_default_task_dir, get_default_runs_dir
 from skilltest.usage_report import display_usage_report
 from skilltest.archive_report import display_archive_report
@@ -19,16 +22,42 @@ from skilltest.artifact_report import (
     display_experiment_artifacts,
     display_run_artifacts,
 )
+from importlib.metadata import PackageNotFoundError, version
+
+def non_negative_int(value):
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be an integer")
+
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+
+    return parsed
+
+
+def get_version():
+    try:
+        return version("tameshi")
+    except PackageNotFoundError:
+        return "0.1.0"
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run a SkillTest benchmark"
+        prog="tameshi",
+        description="Run AI agent benchmarks with Tameshi",
+    )
+
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {get_version()}",
     )
 
     parser.add_argument(
         "--provider",
-        choices=["groq", "gemini"],
+        choices=["groq", "gemini", "openai", "claude", "mistral"],
         default=None,
         help="Provider to use, or an optional archive filter",
     )
@@ -42,6 +71,13 @@ def main():
         "--model",
         default=None,
         help="Model ID to use, or an optional archive filter",
+    )
+
+    parser.add_argument(
+        "--max-tool-calls",
+        type=non_negative_int,
+        default=10,
+        help="Maximum agent tool calls per run (default: 10; use 0 to disable tools)",
     )
 
     parser.add_argument(
@@ -278,19 +314,25 @@ def main():
             "--provider is required unless using a report-only command"
         )
 
-    # Initialize the selected provider.
-    if args.provider == "groq":
-        adapter = (
-            GroqAdapter(model=args.model)
+        # Initialize the selected provider.
+    adapters = {
+        "groq": GroqAdapter,
+        "gemini": GeminiAdapter,
+        "openai": OpenAIAdapter,
+        "claude": ClaudeAdapter,
+        "mistral": MistralAdapter,
+    }
+
+    adapter_class = adapters[args.provider]
+
+    adapter = adapter_class(
+        **(
+            {"model": args.model}
             if args.model
-            else GroqAdapter()
-        )
-    else:
-        adapter = (
-            GeminiAdapter(model=args.model)
-            if args.model
-            else GeminiAdapter()
-        )
+            else {}
+        ),
+        max_tool_calls=args.max_tool_calls,
+    )
 
     # List available models.
     if args.list_models:
