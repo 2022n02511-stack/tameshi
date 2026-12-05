@@ -9,6 +9,11 @@ from skilltest.adapters.gemini import GeminiAdapter
 
 from skilltest.usage_report import display_usage_report
 from skilltest.archive_report import display_archive_report
+from skilltest.export_report import (
+    export_json_report,
+    export_html_report,
+    export_txt_report,
+)
 
 from skilltest.artifact_report import (
     display_experiment_artifacts,
@@ -63,6 +68,12 @@ def main():
     )
 
     parser.add_argument(
+        "--export",
+        choices=["json", "html", "txt"],
+        help="Export the archive report instead of displaying it",
+    )
+
+    parser.add_argument(
         "--experiment",
         action="store_true",
         help="Run a baseline/skill/control experiment",
@@ -104,6 +115,9 @@ def main():
     )
 
     args = parser.parse_args()
+
+    if args.export and not args.archive:
+        parser.error("--export requires --archive")
 
     # --------------------------------------------------------
     # General argument validation
@@ -183,11 +197,28 @@ def main():
 
     # Global archive report.
     if args.archive:
-        display_archive_report(
-            runs_dir=args.runs_dir,
-            provider=args.provider,
-            model=args.model,
-        )
+        exporters = {
+            "json": export_json_report,
+            "html": export_html_report,
+            "txt": export_txt_report,
+        }
+
+        if args.export:
+            output_path = exporters[args.export](
+                runs_dir=args.runs_dir,
+                provider=args.provider,
+                model=args.model,
+            )
+            print(
+                f"{args.export.upper()} archive report exported to: "
+                f"{output_path}"
+            )
+        else:
+            display_archive_report(
+                runs_dir=args.runs_dir,
+                provider=args.provider,
+                model=args.model,
+            )
         return
 
     # Validate mutually exclusive artifact report options.

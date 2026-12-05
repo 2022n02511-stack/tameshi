@@ -1,0 +1,390 @@
+import json
+
+from pathlib import Path
+
+import skilltest.export_report as exporter
+
+
+def test_read_text_artifact_handles_missing_and_available(tmp_path):
+    missing = exporter.read_text_artifact(tmp_path / "missing.txt")
+    assert missing == {"status": "missing", "content": None}
+
+    path = tmp_path / "prompt.txt"
+    path.write_text("hello", encoding="utf-8")
+
+    available = exporter.read_text_artifact(path)
+    assert available == {"status": "available", "content": "hello"}
+
+
+def test_read_text_artifact_handles_unreadable(tmp_path, monkeypatch):
+    path = tmp_path / "prompt.txt"
+    path.write_text("hello", encoding="utf-8")
+
+    def fail_read(*args, **kwargs):
+        raise OSError("read failed")
+
+    monkeypatch.setattr(Path, "read_text", fail_read)
+
+    result = exporter.read_text_artifact(path)
+    assert result == {"status": "unreadable", "content": None}
+
+
+def test_safe_relative_path_rejects_external_path(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+
+    inside = root / "result.json"
+    inside.touch()
+
+    outside = tmp_path / "outside.json"
+    outside.touch()
+
+    assert exporter.safe_relative_path(inside, root) == "result.json"
+    assert exporter.safe_relative_path(outside, root) is None
+
+
+def test_workspace_inventory_lists_files(tmp_path):
+    root = tmp_path / "runs"
+    workspace = root / "workspace"
+    workspace.mkdir(parents=True)
+    (workspace / "main.py").write_text("print('hello')", encoding="utf-8")
+
+    result = exporter.workspace_inventory(workspace, root)
+
+    assert result == {
+        "status": "available",
+        "path": "workspace",
+        "files": ["main.py"],
+    }
+
+
+def test_workspace_inventory_rejects_external_path(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+
+    outside = tmp_path / "outside-workspace"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret", encoding="utf-8")
+
+    result = exporter.workspace_inventory(outside, root)
+
+    assert result == {
+        "status": "outside_archive",
+        "path": None,
+        "files": [],
+    }
+
+
+def test_build_run_export_preserves_incomplete_artifacts(tmp_path):
+    root = tmp_path / "runs"
+    run_dir = root / "run-1"
+    run_dir.mkdir(parents=True)
+
+    result_file = run_dir / "result.json"
+    result_file.write_text("{}", encoding="utf-8")
+
+    result = exporter.build_run_export(
+        {
+            "run_id": "run-1",
+            "_result_file": str(result_file),
+        },
+        root,
+    )
+
+    assert result["record"]["_result_file"] == "run-1/result.json"
+    assert result["artifacts"]["result"]["status"] == "available"
+    assert result["artifacts"]["prompt"]["status"] == "missing"
+    assert result["artifacts"]["agent_response"]["status"] == "missing"
+    assert result["artifacts"]["workspace"]["status"] == "missing"
+
+
+def test_build_run_export_reads_available_artifacts(tmp_path):
+    root = tmp_path / "runs"
+    run_dir = root / "run-1"
+    workspace = run_dir / "workspace"
+    workspace.mkdir(parents=True)
+
+    result_file = run_dir / "result.json"
+    result_file.write_text("{}", encoding="utf-8")
+    (run_dir / "prompt.txt").write_text("Do the task", encoding="utf-8")
+    (workspace / "main.py").write_text("print('ok')", encoding="utf-8")
+
+    result = exporter.build_run_export(
+        {
+            "run_id": "run-1",
+            "_result_file": str(result_file),
+            "workspace": str(workspace),
+            "agent_result": {"response": "Completed"},
+        },
+        root,
+    )
+
+    artifacts = result["artifacts"]
+
+    assert artifacts["prompt"]["content"] == "Do the task"
+    assert artifacts["agent_response"]["content"] == "Completed"
+    assert artifacts["workspace"]["files"] == ["main.py"]
+    assert result["record"]["workspace"] == "run-1/workspace"
+
+
+def test_build_run_export_does_not_read_external_prompt(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    result_file = outside / "result.json"
+    result_file.write_text("{}", encoding="utf-8")
+    (outside / "prompt.txt").write_text("external prompt", encoding="utf-8")
+
+    result = exporter.build_run_export(
+        {"_result_file": str(result_file)},
+        root,
+    )
+
+    assert result["artifacts"]["result"]["status"] == "unknown"
+    assert result["artifacts"]["prompt"]["status"] == "missing"
+    assert result["artifacts"]["prompt"]["content"] is None
+
+
+def test_load_experiment_artifacts_handles_missing_files(tmp_path):
+    result = exporter.load_experiment_artifacts(tmp_path, "experiment-1")
+
+    assert result["experiment"]["status"] == "missing"
+    assert result["manifest"]["status"] == "missing"
+
+
+def test_load_experiment_artifacts_reads_json(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "experiment-1"
+    experiment_dir.mkdir(parents=True)
+
+    metadata = {"experiment_id": "experiment-1"}
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps(metadata),
+        encoding="utf-8",
+    )
+
+    result = exporter.load_experiment_artifacts(tmp_path, "experiment-1")
+
+    assert result["experiment"] == {
+        "status": "available",
+        "data": metadata,
+    }
+    assert result["manifest"]["status"] == "missing"
+
+
+def test_build_archive_export_preserves_incomplete_archive(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda **kwargs: {
+            "runs": {
+                "run-1": {
+                    "run_id": "run-1",
+                    "_result_file": None,
+                }
+            },
+            "experiments": [],
+            "inventory": {},
+            "issues": {},
+        },
+    )
+    monkeypatch.setattr(
+        exporter,
+        "calculate_summary",
+        lambda runs: {"total_runs": len(runs)},
+    )
+
+    result = exporter.build_archive_export(tmp_path)
+
+    assert result["schema_version"] == 1
+    assert result["summary"] == {"total_runs": 1}
+    assert len(result["runs"]) == 1
+    assert result["runs"][0]["artifacts"]["result"]["status"] == "unknown"
+
+
+def test_export_json_report_writes_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **kwargs: {"schema_version": 1, "runs": []},
+    )
+
+    output = exporter.export_json_report(tmp_path)
+
+    assert output == (
+        tmp_path / "reports" / "archive" / "archive-report.json"
+    )
+    assert json.loads(output.read_text(encoding="utf-8")) == {
+        "schema_version": 1,
+        "runs": [],
+    }
+
+
+def test_html_report_contains_interactive_controls():
+    document = exporter._html_report_document({
+        "generated_at": "2026-12-05",
+        "summary": {},
+        "experiments": [],
+        "runs": [],
+        "inventory": {},
+        "issues": {},
+    })
+
+    assert "<!DOCTYPE html>" in document
+    assert 'id="search"' in document
+    assert 'id="provider"' in document
+    assert 'id="condition"' in document
+    assert "renderRuns" in document
+    assert "__DATA__" not in document
+
+
+def test_html_report_escapes_script_injection():
+    document = exporter._html_report_document({
+        "generated_at": "test",
+        "summary": {},
+        "experiments": [],
+        "runs": [{
+            "record": {"run_id": "</script><script>alert(1)</script>"},
+            "artifacts": {},
+        }],
+        "inventory": {},
+        "issues": {},
+    })
+
+    assert "</script><script>alert(1)</script>" not in document
+    assert "\\u003c/script\\u003e" in document
+
+
+def test_export_html_report_writes_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **kwargs: {
+            "generated_at": "test",
+            "summary": {},
+            "experiments": [],
+            "runs": [],
+            "inventory": {},
+            "issues": {},
+        },
+    )
+
+    output = exporter.export_html_report(tmp_path)
+
+    assert output.is_file()
+    assert output.name == "archive-report.html"
+    assert "<!DOCTYPE html>" in output.read_text(encoding="utf-8")
+
+
+def test_build_text_report_includes_archive_details():
+    report = exporter.build_text_report({
+        "generated_at": "test",
+        "summary": {"total_runs": 2},
+        "experiments": [{
+            "summary": {
+                "id": "exp-1",
+                "task": "hello",
+                "provider": "groq",
+                "model": "test-model",
+                "run_count": 2,
+                "status": "completed",
+            }
+        }],
+        "runs": [{
+            "record": {
+                "run_id": "run-1",
+                "provider": "groq",
+                "model": "test-model",
+                "condition": "skill",
+                "end_to_end_success": True,
+            },
+            "artifacts": {
+                "prompt": {"status": "missing"},
+            },
+        }],
+        "issues": {},
+    })
+
+    assert "Total Runs: 2" in report
+    assert "exp-1" in report
+    assert "run-1" in report
+    assert "prompt: missing" in report
+
+
+def test_export_txt_report_writes_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **kwargs: {
+            "generated_at": "test",
+            "summary": {"total_runs": 0},
+            "experiments": [],
+            "runs": [],
+            "issues": {},
+        },
+    )
+
+    output = exporter.export_txt_report(tmp_path)
+
+    assert output.is_file()
+    assert output.name == "archive-report.txt"
+    assert "SKILLTEST ARCHIVE REPORT" in output.read_text(
+        encoding="utf-8"
+    )
+
+def test_build_run_export_resolves_symlinked_result_directory(tmp_path):
+    root = tmp_path / "runs"
+    actual_dir = root / "actual"
+    alias_dir = root / "alias"
+
+    actual_dir.mkdir(parents=True)
+    alias_dir.mkdir()
+
+    result_file = actual_dir / "result.json"
+    result_file.write_text("{}", encoding="utf-8")
+    (actual_dir / "prompt.txt").write_text(
+        "actual prompt",
+        encoding="utf-8",
+    )
+
+    linked_result = alias_dir / "result.json"
+    linked_result.symlink_to(result_file)
+
+    result = exporter.build_run_export(
+        {"_result_file": str(linked_result)},
+        root,
+    )
+
+    assert result["artifacts"]["prompt"]["status"] == "available"
+    assert result["artifacts"]["prompt"]["content"] == "actual prompt"
+
+def test_load_experiment_artifacts_rejects_external_experiment_path(
+    tmp_path,
+):
+    root = tmp_path / "runs"
+    experiments = root / "experiments"
+    experiments.mkdir(parents=True)
+
+    outside = root / "outside"
+    outside.mkdir()
+
+    (outside / "experiment.json").write_text(
+        '{"secret": true}',
+        encoding="utf-8",
+    )
+
+    result = exporter.load_experiment_artifacts(
+        root,
+        "../outside",
+    )
+
+    assert result["experiment"] == {
+        "status": "unreadable",
+        "data": None,
+    }
+    assert result["manifest"] == {
+        "status": "unreadable",
+        "data": None,
+    }    
