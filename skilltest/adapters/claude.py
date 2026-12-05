@@ -1,0 +1,283 @@
+
+import json
+import os
+from time import perf_counter
+
+import anthropic
+
+from skilltest.adapters.base import (
+    AgentTask,
+    AgentResult,
+    ToolCallRecord,
+)
+from skilltest.tool_registry import (
+    TOOL_DEFINITIONS,
+    execute_registered_tool,
+)
+
+
+def classify_claude_error(error):
+    message = str(error).lower()
+
+    if isinstance(error, (TimeoutError, anthropic.APITimeoutError)):
+        return "timeout"
+
+    if "timeout" in message or "timed out" in message:
+        return "timeout"
+
+    if isinstance(error, anthropic.APIConnectionError):
+        return "provider_api_error"
+
+    if isinstance(error, anthropic.APIStatusError):
+        return "provider_api_error"
+
+    if "unknown tool" in message or "invalid tool" in message:
+        return "invalid_tool_name"
+
+    if "tool_use" in message or "tool input" in message:
+        return "malformed_tool_call"
+
+    return "agent_error"
+
+
+def convert_tools_to_claude():
+    claude_tools = []
+
+    for tool in TOOL_DEFINITIONS:
+        properties = {}
+        required = []
+
+        for name, definition in tool["parameters"].items():
+            properties[name] = {
+                "type": definition["type"],
+                "description": definition.get("description", ""),
+            }
+
+            if definition["required"]:
+                required.append(name)
+
+        claude_tools.append({
+            "name": tool["name"],
+            "description": tool["description"],
+            "input_schema": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+            },
+        })
+
+    return claude_tools
+
+
+class ClaudeAdapter:
+    def __init__(
+        self,
+        model: str = "claude-sonnet-4-5",
+        max_tool_calls: int = 10,
+    ):
+        if max_tool_calls < 0:
+            raise ValueError("max_tool_calls cannot be negative")
+
+        api_key = os.environ.get("ANTHROPIC_API_KEY")
+
+        if not api_key:
+            raise RuntimeError(
+                "ANTHROPIC_API_KEY environment variable is not set"
+            )
+
+        self.client = anthropic.Anthropic(api_key=api_key)
+        self.model = model
+        self.max_tool_calls = max_tool_calls
+        self.tools = convert_tools_to_claude()
+
+    def list_models(self) -> list[str]:
+        """Return models available through this Anthropic account."""
+        response = self.client.models.list()
+
+        return sorted(model.id for model in response.data)
+
+    def run(self, task: AgentTask) -> AgentResult:
+        started_at = perf_counter()
+        tool_call_records = []
+
+        input_tokens = 0
+        output_tokens = 0
+        usage_reported = False
+
+        try:
+            messages = [
+                {"role": "user", "content": task.prompt}
+            ]
+
+            tool_calls_used = 0
+
+            while tool_calls_used < self.max_tool_calls:
+                response = self.client.messages.create(
+                    model=self.model,
+                    max_tokens=8192,
+                    messages=messages,
+                    tools=self.tools,
+                )
+
+                if response.usage:
+                    usage_reported = True
+                    input_tokens += response.usage.input_tokens or 0
+                    output_tokens += response.usage.output_tokens or 0
+
+                tool_uses = [
+                    block
+                    for block in response.content
+                    if block.type == "tool_use"
+                ]
+
+                if not tool_uses:
+                    final_text = "\n".join(
+                        block.text
+                        for block in response.content
+                        if block.type == "text"
+                    )
+
+                    return AgentResult(
+                        response=final_text,
+                        success=True,
+                        input_tokens=input_tokens if usage_reported else None,
+                        output_tokens=output_tokens if usage_reported else None,
+                        total_tokens=(
+                            input_tokens + output_tokens
+                            if usage_reported else None
+                        ),
+                        duration_seconds=perf_counter() - started_at,
+                        tool_calls=tool_call_records,
+                    )
+
+                messages.append({
+                    "role": "assistant",
+                    "content": response.content,
+                })
+
+                tool_results = []
+
+                for tool_use in tool_uses:
+                    tool_name = tool_use.name
+                    arguments = {}
+                    tool_started_at = perf_counter()
+
+                    try:
+                        if tool_calls_used >= self.max_tool_calls:
+                            raise ValueError(
+                                "Tool-call limit reached; call was not executed"
+                            )
+
+                        tool_calls_used += 1
+
+                        if tool_name not in {
+                            tool["name"] for tool in TOOL_DEFINITIONS
+                        }:
+                            raise ValueError(
+                                f"Unknown tool name: {tool_name}"
+                            )
+
+                        arguments = tool_use.input
+
+                        if not isinstance(arguments, dict):
+                            raise ValueError(
+                                "Tool arguments must be a JSON object"
+                            )
+
+                        result = execute_registered_tool(
+                            tool_name,
+                            arguments,
+                            task.workspace,
+                        )
+
+                        tool_result = {
+                            "success": True,
+                            "result": result,
+                        }
+
+                    except Exception as exc:
+                        tool_result = {
+                            "success": False,
+                            "error": str(exc),
+                        }
+
+                    tool_call_records.append(
+                        ToolCallRecord(
+                            name=tool_name,
+                            arguments=arguments,
+                            success=tool_result["success"],
+                            duration_seconds=perf_counter() - tool_started_at,
+                            error=tool_result.get("error"),
+                        )
+                    )
+
+                    tool_results.append({
+                        "type": "tool_result",
+                        "tool_use_id": tool_use.id,
+                        "content": json.dumps(
+                            tool_result,
+                            ensure_ascii=False,
+                            default=str,
+                        ),
+                    })
+
+                messages.append({
+                    "role": "user",
+                    "content": tool_results,
+                })
+
+            # Tool-call limit reached. Ask Claude to finish without tools.
+            messages.append({
+                "role": "user",
+                "content": (
+                    "You have reached the tool-call limit. "
+                    "Do not request more tools. Give your final response "
+                    "using the information already available."
+                ),
+            })
+
+            final_response = self.client.messages.create(
+                model=self.model,
+                max_tokens=8192,
+                messages=messages,
+            )
+
+            if final_response.usage:
+                usage_reported = True
+                input_tokens += final_response.usage.input_tokens or 0
+                output_tokens += final_response.usage.output_tokens or 0
+
+            final_text = "\n".join(
+                block.text
+                for block in final_response.content
+                if block.type == "text"
+            )
+
+            return AgentResult(
+                response=final_text,
+                success=True,
+                input_tokens=input_tokens if usage_reported else None,
+                output_tokens=output_tokens if usage_reported else None,
+                total_tokens=(
+                    input_tokens + output_tokens
+                    if usage_reported else None
+                ),
+                duration_seconds=perf_counter() - started_at,
+                tool_calls=tool_call_records,
+            )
+
+        except Exception as exc:
+            return AgentResult(
+                response="",
+                success=False,
+                error=str(exc),
+                failure_category=classify_claude_error(exc),
+                input_tokens=input_tokens if usage_reported else None,
+                output_tokens=output_tokens if usage_reported else None,
+                total_tokens=(
+                    input_tokens + output_tokens
+                    if usage_reported else None
+                ),
+                duration_seconds=perf_counter() - started_at,
+                tool_calls=tool_call_records,
+            )
