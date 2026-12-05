@@ -6,6 +6,7 @@ from skilltest.experiment import run_experiment
 from skilltest.task_loader import load_task
 from skilltest.adapters.groq import GroqAdapter
 from skilltest.adapters.gemini import GeminiAdapter
+from skilltest.usage_report import display_usage_report
 
 
 def main():
@@ -42,6 +43,12 @@ def main():
     )
 
     parser.add_argument(
+        "--usage",
+        action="store_true",
+        help="Display historical usage for the selected provider and model",
+    )
+
+    parser.add_argument(
         "--experiment",
         action="store_true",
         help="Run a baseline/skill/control experiment",
@@ -65,6 +72,19 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # Model-wide usage report.
+    # This does not require provider credentials or API access.
+    if args.usage:
+        if not args.model:
+            parser.error("--model is required with --usage")
+
+        display_usage_report(
+            runs_dir=args.runs_dir,
+            provider=args.provider,
+            model=args.model,
+        )
+        return
 
     # Initialize the selected provider.
     if args.provider == "groq":
@@ -99,6 +119,15 @@ def main():
                 f"through your {args.provider.capitalize()} account. "
                 "Run with --list-models to see available models."
             )
+
+    # Model-wide usage report.
+    if args.usage:
+        display_usage_report(
+            runs_dir=args.runs_dir,
+            provider=args.provider,
+            model=adapter.model,
+        )
+        return        
 
     # Load the benchmark task.
     task = load_task(args.task)
