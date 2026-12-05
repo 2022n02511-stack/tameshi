@@ -1,0 +1,610 @@
+import json
+from pathlib import Path
+
+from rich import box
+from rich.console import Console, Group
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
+
+from skilltest.charts import PROVIDER_COLORS
+
+
+NARROW_WIDTH = 100
+
+CONDITION_COLORS = {
+    "baseline": "white",
+    "control": "magenta",
+}
+
+
+# ------------------------------------------------------------
+# Data loading
+# ------------------------------------------------------------
+
+def load_json(path):
+    try:
+        with Path(path).open(encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return {}
+
+
+def find_experiment(runs_dir, experiment_id):
+    base = Path(runs_dir) / "experiments" / experiment_id
+    record = load_json(base / "experiment.json")
+
+    if not record:
+        raise ValueError(f"Experiment not found: {experiment_id}")
+
+    return base, record
+
+
+def find_run(runs_dir, run_id):
+    matches = list(Path(runs_dir).rglob(f"{run_id}/result.json"))
+
+    # Also support searching by run ID inside result records.
+    if not matches:
+        for path in Path(runs_dir).rglob("result.json"):
+            record = load_json(path)
+            if record.get("run_id") == run_id:
+                matches.append(path)
+
+    if not matches:
+        raise ValueError(f"Run not found: {run_id}")
+
+    path = matches[0]
+    return path.parent, load_json(path)
+
+
+# ------------------------------------------------------------
+# Formatting helpers
+# ------------------------------------------------------------
+
+def value_or_na(value):
+    return str(value) if value is not None else "N/A"
+
+
+def cell(value, style=None):
+    """Plain-text table cell (never parsed as markup). Colors booleans."""
+    if value is True:
+        return Text("True", style="green")
+    if value is False:
+        return Text("False", style="red")
+    if value is None:
+        return Text("N/A", style="dim")
+    return Text(str(value), style=style or "")
+
+
+def format_tokens(value):
+    if value is None:
+        return "N/A"
+    try:
+        return f"{value:,}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def truncate(value, limit=500):
+    """Shorten long text. limit=None means show everything."""
+    if value is None:
+        return "N/A"
+
+    value = str(value)
+
+    if limit is None or len(value) <= limit:
+        return value
+
+    return value[:limit] + "\n... [truncated]"
+
+
+def condition_color(condition, provider_color):
+    condition = str(condition).lower()
+    if condition == "skill":
+        return provider_color
+    return CONDITION_COLORS.get(condition, "cyan")
+
+
+def make_table(columns):
+    table = Table(
+        expand=True,
+        box=box.SIMPLE_HEAD,
+        padding=(0, 1),
+    )
+
+    for name, options in columns:
+        table.add_column(name, **options)
+
+    return table
+
+
+def section(title, content, color="cyan"):
+    return Panel(
+        content,
+        title=f"[bold]{title}[/bold]",
+        title_align="left",
+        border_style=color,
+        box=box.ROUNDED,
+        padding=(0, 1),
+    )
+
+
+# ------------------------------------------------------------
+# Layout helpers
+# ------------------------------------------------------------
+
+def equalize_heights(console, panels, width):
+    """Make panels in one row the same height so borders line up."""
+    options = console.options.update_width(max(width, 10))
+    height = max(
+        len(console.render_lines(p, options, pad=False)) for p in panels
+    )
+    for p in panels:
+        p.height = height
+
+
+def grid_row(console, left, right, narrow, inner_width):
+    """Two panels side by side, or stacked when the terminal is narrow."""
+    if narrow:
+        return Group(left, right)
+
+    equalize_heights(console, [left, right], inner_width // 2 - 1)
+
+    row = Table.grid(expand=True, padding=(0, 1))
+    row.add_column(ratio=1)
+    row.add_column(ratio=1)
+    row.add_row(left, right)
+    return row
+
+
+def build_badge(label, color):
+    return Text(f" {label} ", style=f"bold black on {color}")
+
+
+# ------------------------------------------------------------
+# Experiment configuration
+# ------------------------------------------------------------
+
+def build_experiment_overview(experiment, manifest):
+    table = make_table([
+        ("Property", {"style": "bold", "no_wrap": True}),
+        ("Value", {"overflow": "fold"}),
+    ])
+
+    fields = [
+        ("Experiment ID", experiment.get("experiment_id")),
+        ("Task", experiment.get("task_id")),
+        ("Provider", experiment.get("provider")),
+        ("Model", experiment.get("model")),
+        ("Status", manifest.get("status", "Unknown")),
+        ("Repetitions", experiment.get("repetitions")),
+        ("Random seed", experiment.get("seed")),
+        ("Skill file", experiment.get("skill_file")),
+        ("Control file", experiment.get("control_file")),
+    ]
+
+    for key, value in fields:
+        table.add_row(key, cell(value))
+
+    return table
+
+
+def build_execution_order(experiment):
+    table = make_table([
+        ("Trial", {"justify": "right"}),
+        ("Condition", {}),
+        ("Run ID", {"overflow": "fold"}),
+    ])
+
+    for item in experiment.get("execution_order", []):
+        table.add_row(
+            cell(item.get("trial", "N/A")),
+            cell(str(item.get("condition", "N/A")).capitalize()),
+            cell(item.get("run_id", "N/A")),
+        )
+
+    return table
+
+
+def build_condition_summary(experiment):
+    table = make_table([
+        ("Condition", {"style": "bold"}),
+        ("Runs", {"justify": "right"}),
+        ("Execution", {"justify": "right"}),
+        ("Evaluation", {"justify": "right"}),
+        ("E2E", {"justify": "right"}),
+        ("Tokens", {"justify": "right"}),
+    ])
+
+    summary = experiment.get("summary", {})
+
+    for condition in ("baseline", "skill", "control"):
+        item = summary.get(condition, {})
+        total = item.get("total_runs", 0)
+
+        table.add_row(
+            condition.capitalize(),
+            str(total),
+            f"{item.get('execution_successes', 0)}/{total}",
+            f"{item.get('evaluation_passed_runs', 0)}/"
+            f"{item.get('evaluated_runs', 0)}",
+            f"{item.get('end_to_end_successes', 0)}/{total}",
+            format_tokens(item.get("total_tokens")),
+        )
+
+    return table
+
+
+# ------------------------------------------------------------
+# Artifact inventory
+# ------------------------------------------------------------
+
+def build_artifact_inventory(experiment_dir):
+    table = make_table([
+        ("Artifact", {"style": "bold", "no_wrap": True}),
+        ("Status", {"no_wrap": True}),
+        ("Location", {"overflow": "fold"}),
+    ])
+
+    paths = [
+        ("Experiment record", experiment_dir / "experiment.json"),
+        ("Experiment manifest", experiment_dir / "experiment_manifest.json"),
+    ]
+
+    runs_dir = experiment_dir / "runs"
+
+    if runs_dir.exists():
+        for run_dir in sorted(runs_dir.iterdir()):
+            if not run_dir.is_dir():
+                continue
+
+            short = run_dir.name[:12]
+            paths.extend([
+                (f"Prompt · {short}", run_dir / "prompt.txt"),
+                (f"Result · {short}", run_dir / "result.json"),
+                (f"Workspace · {short}", run_dir / "workspace"),
+            ])
+
+    for name, path in paths:
+        table.add_row(
+            name,
+            Text("Present", style="green")
+            if path.exists()
+            else Text("Missing", style="dim"),
+            Text(str(path)),
+        )
+
+    return table
+
+
+# ------------------------------------------------------------
+# Individual run details
+# ------------------------------------------------------------
+
+def build_run_overview(record):
+    table = make_table([
+        ("Property", {"style": "bold", "no_wrap": True}),
+        ("Value", {"overflow": "fold"}),
+    ])
+
+    fields = [
+        ("Run ID", record.get("run_id")),
+        ("Task", record.get("task_id")),
+        ("Provider", record.get("provider")),
+        ("Model", record.get("model")),
+        ("Condition", record.get("condition")),
+        ("Started at", record.get("started_at")),
+        ("Agent success", record.get("agent_success")),
+        ("Evaluation passed", record.get("evaluation_passed")),
+        ("Evaluation skipped", record.get("evaluation_skipped")),
+        ("End-to-end success", record.get("end_to_end_success")),
+        ("Failure category", record.get("failure_category")),
+        ("Workspace", record.get("workspace")),
+    ]
+
+    for key, value in fields:
+        table.add_row(key, cell(value))
+
+    return table
+
+
+def build_agent_details(record):
+    agent = record.get("agent_result") or {}
+    duration = agent.get("duration_seconds")
+
+    table = make_table([
+        ("Metric", {"style": "bold", "no_wrap": True}),
+        ("Value", {"justify": "right", "overflow": "fold"}),
+    ])
+
+    fields = [
+        ("Execution success", agent.get("success")),
+        ("Input tokens", format_tokens(agent.get("input_tokens"))),
+        ("Output tokens", format_tokens(agent.get("output_tokens"))),
+        ("Total tokens", format_tokens(agent.get("total_tokens"))),
+        (
+            "Duration",
+            f"{duration:.3f}s"
+            if isinstance(duration, (int, float))
+            else "N/A",
+        ),
+        ("Failure category", agent.get("failure_category")),
+    ]
+
+    for key, value in fields:
+        table.add_row(key, cell(value))
+
+    return table
+
+
+def build_tool_calls(record, full=False):
+    calls = (record.get("agent_result") or {}).get("tool_calls") or []
+
+    if not calls:
+        return Text("No tool calls recorded.", style="dim")
+
+    panels = []
+
+    for index, call in enumerate(calls, 1):
+        arguments = json.dumps(
+            call.get("arguments", {}),
+            indent=2,
+            ensure_ascii=False,
+            default=str,
+        )
+
+        success = call.get("success", "N/A")
+        error = call.get("error")
+
+        meta = Text()
+        meta.append("Success   ", style="bold")
+        meta.append_text(cell(success))
+        meta.append("\nDuration  ", style="bold")
+        meta.append(f"{call.get('duration_seconds', 'N/A')}s")
+        meta.append("\nError     ", style="bold")
+        meta.append(str(error or "None"), style="red" if error else "dim")
+
+        content = Group(
+            meta,
+            Text("Arguments", style="bold"),
+            Text(
+                truncate(arguments, None if full else 500),
+                overflow="fold",
+            ),
+        )
+
+        ok = call.get("success") is not False and not error
+
+        panels.append(
+            Panel(
+                content,
+                title=f"Tool call {index}: {call.get('name', 'Unknown')}",
+                title_align="left",
+                border_style="green" if ok else "red",
+                box=box.ROUNDED,
+                padding=(0, 1),
+            )
+        )
+
+    return Group(*panels)
+
+
+def build_evaluation(record, full=False):
+    output = record.get("evaluation_output") or "No evaluator output recorded."
+    error = record.get("evaluation_error")
+
+    return Group(
+        Text(
+            truncate(output, None if full else 3000),
+            overflow="fold",
+        ),
+        Text(
+            f"\nEvaluator error: {error or 'None'}",
+            style="red" if error else "dim",
+        ),
+    )
+
+
+def build_prompt(run_dir, full=False):
+    path = run_dir / "prompt.txt"
+
+    if not path.exists():
+        return Text("Prompt artifact not found.", style="dim")
+
+    try:
+        prompt = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return Text("Prompt artifact could not be read.", style="red")
+
+    return Text(
+        truncate(prompt, None if full else 3000),
+        overflow="fold",
+    )
+
+
+def build_agent_response(record, full=False):
+    response = (record.get("agent_result") or {}).get("response")
+
+    return Text(
+        truncate(response, None if full else 3000),
+        overflow="fold",
+    )
+
+
+def build_run_body(console, record, run_dir, full, narrow, inner):
+    """All sections of one run, in the same order for every report."""
+    top = grid_row(
+        console,
+        section("Run overview", build_run_overview(record)),
+        section("Agent metrics", build_agent_details(record)),
+        narrow,
+        inner,
+    )
+
+    return Group(
+        top,
+        section("Prompt sent to agent", build_prompt(run_dir, full)),
+        section("Agent response", build_agent_response(record, full)),
+        section("Tool activity", build_tool_calls(record, full)),
+        section("Evaluator output", build_evaluation(record, full)),
+    )
+
+
+def build_run_header(record, provider_color):
+    condition = str(record.get("condition", "Unknown"))
+    color = condition_color(condition, provider_color)
+
+    title = Text()
+    title.append_text(build_badge(condition.upper(), color))
+    title.append(f"   {record.get('task_id', '')}", style="bold white")
+
+    meta = Text(f"Run ID {record.get('run_id', 'N/A')}", style="dim")
+
+    return Group(title, meta), color
+
+
+# ------------------------------------------------------------
+# Public report functions
+# ------------------------------------------------------------
+
+def display_experiment_artifacts(
+    runs_dir,
+    experiment_id,
+    console=None,
+    full=False,
+):
+    console = console or Console()
+
+    experiment_dir, experiment = find_experiment(runs_dir, experiment_id)
+    manifest = load_json(experiment_dir / "experiment_manifest.json")
+
+    provider = str(experiment.get("provider", "unknown")).lower()
+    color = PROVIDER_COLORS.get(provider, "white")
+
+    narrow = console.width < NARROW_WIDTH
+    inner = console.width - 6  # outer border + padding
+
+    title = Text()
+    title.append(
+        str(experiment.get("task_id", "Unknown task")),
+        style="bold white",
+    )
+    title.append("   ")
+    title.append_text(build_badge(provider.upper(), color))
+    title.append(f"  {experiment.get('model', 'Unknown model')}")
+
+    meta = Text(
+        f"Experiment {experiment_id}"
+        f"   ·   status {manifest.get('status', 'Unknown')}",
+        style="dim",
+    )
+
+    body = Group(
+        title,
+        meta,
+        Text(""),
+        grid_row(
+            console,
+            section(
+                "Experiment configuration",
+                build_experiment_overview(experiment, manifest),
+                color,
+            ),
+            section("Execution order", build_execution_order(experiment)),
+            narrow,
+            inner,
+        ),
+        section("Condition summary", build_condition_summary(experiment)),
+        section(
+            "Artifact inventory",
+            build_artifact_inventory(experiment_dir),
+        ),
+    )
+
+    console.print(
+        Panel(
+            body,
+            title="[bold cyan]SKILLTEST EXPERIMENT AUDIT[/bold cyan]",
+            border_style=color,
+            box=box.DOUBLE,
+            padding=(1, 2),
+        )
+    )
+
+    for run in experiment.get("runs", []):
+        run_dir = experiment_dir / "runs" / str(run.get("run_id", ""))
+        record = load_json(run.get("result_file") or run_dir / "result.json")
+
+        if not record:
+            console.print(
+                Panel(
+                    f"Could not load run {run.get('run_id')}",
+                    title="[bold red]INDIVIDUAL RUN[/bold red]",
+                    border_style="red",
+                    box=box.DOUBLE,
+                    padding=(1, 2),
+                )
+            )
+            continue
+
+        header, run_color = build_run_header(record, color)
+
+        console.print(
+            Panel(
+                Group(
+                    header,
+                    Text(""),
+                    build_run_body(
+                        console, record, run_dir, full, narrow, inner,
+                    ),
+                ),
+                title="[bold cyan]INDIVIDUAL RUN[/bold cyan]",
+                border_style=run_color,
+                box=box.DOUBLE,
+                padding=(1, 2),
+            )
+        )
+
+    return experiment
+
+
+def display_run_artifacts(
+    runs_dir,
+    run_id,
+    console=None,
+    full=False,
+):
+    console = console or Console()
+
+    run_dir, record = find_run(runs_dir, run_id)
+
+    provider = str(record.get("provider", "unknown")).lower()
+    color = PROVIDER_COLORS.get(provider, "white")
+
+    narrow = console.width < NARROW_WIDTH
+    inner = console.width - 6
+
+    header, run_color = build_run_header(record, color)
+
+    title = Text()
+    title.append_text(build_badge(provider.upper(), color))
+    title.append(f"  {record.get('model', 'Unknown model')}")
+
+    console.print(
+        Panel(
+            Group(
+                header,
+                title,
+                Text(""),
+                build_run_body(
+                    console, record, run_dir, full, narrow, inner,
+                ),
+            ),
+            title="[bold cyan]SKILLTEST RUN AUDIT[/bold cyan]",
+            border_style=run_color,
+            box=box.DOUBLE,
+            padding=(1, 2),
+        )
+    )
+
+    return record

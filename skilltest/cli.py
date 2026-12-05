@@ -7,6 +7,10 @@ from skilltest.task_loader import load_task
 from skilltest.adapters.groq import GroqAdapter
 from skilltest.adapters.gemini import GeminiAdapter
 from skilltest.usage_report import display_usage_report
+from skilltest.artifact_report import (
+    display_experiment_artifacts,
+    display_run_artifacts,
+)
 
 
 def main():
@@ -71,7 +75,49 @@ def main():
         help="Path to the control document",
     )
 
+    parser.add_argument(
+        "--experiment-details",
+        metavar="EXPERIMENT_ID",
+        help="Display the complete artifact report for an experiment",
+    )
+
+    parser.add_argument(
+        "--run-details",
+        metavar="RUN_ID",
+        help="Display the complete artifact report for an individual run",
+    )
+
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Display complete prompts, responses, and tool arguments",
+    )
+
     args = parser.parse_args()
+
+        # Artifact inspection does not require provider credentials.
+    if args.experiment_details and args.run_details:
+        parser.error(
+            "--experiment-details and --run-details cannot be used together"
+        )
+
+    if args.experiment_details:
+        from pathlib import Path
+
+        display_experiment_artifacts(
+            runs_dir=args.runs_dir,
+            experiment_id=args.experiment_details,
+            full=args.full,
+        )
+        return
+
+    if args.run_details:
+        display_run_artifacts(
+            runs_dir=args.runs_dir,
+            run_id=args.run_details,
+            full=args.full,
+        )
+        return
 
     # Model-wide usage report.
     # This does not require provider credentials or API access.
@@ -118,16 +164,7 @@ def main():
                 f"Model '{args.model}' is not available "
                 f"through your {args.provider.capitalize()} account. "
                 "Run with --list-models to see available models."
-            )
-
-    # Model-wide usage report.
-    if args.usage:
-        display_usage_report(
-            runs_dir=args.runs_dir,
-            provider=args.provider,
-            model=adapter.model,
-        )
-        return        
+            )     
 
     # Load the benchmark task.
     task = load_task(args.task)
