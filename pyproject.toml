@@ -27,3 +27,6 @@ include = ["skilltest*"]
 skilltest = [
     "resources/**/*",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

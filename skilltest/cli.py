@@ -1,6 +1,7 @@
 
 import argparse
-
+from skilltest.tool_registry import TOOL_DEFINITIONS
+from skilltest.terminal_ui import display_startup
 from skilltest.runner import run_task
 from skilltest.experiment import run_experiment
 from skilltest.task_loader import load_task
@@ -356,6 +357,14 @@ def main():
 
     # Load the benchmark task.
     task = load_task(args.task)
+
+    # Display the Tameshi startup dashboard.
+    display_startup(
+        version=get_version(),
+        task_id=task.id,
+        tool_count=len(TOOL_DEFINITIONS),
+    )
+
 
     print(f"Task: {task.id}")
     print(f"Provider: {args.provider}")

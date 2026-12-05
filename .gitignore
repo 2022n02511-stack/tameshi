@@ -12,6 +12,11 @@ venv/
 .mypy_cache/
 .ruff_cache/
 
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
 # Environment files
 .env
 .env.*
@@ -19,5 +24,5 @@ venv/
 # Temporary backup files
 *.bak
 
-# Generated reports
-runs/reports/
+# Generated benchmark data and reports
+runs/

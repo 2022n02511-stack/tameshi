@@ -71,7 +71,7 @@ def get_token_value(record, field):
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return value
 
-    return 0
+    return None
 
 
 def get_daily_usage(records):
@@ -94,7 +94,10 @@ def get_daily_usage(records):
             undated_runs += 1
             continue
 
-        daily[day] += get_token_value(record, "total_tokens")
+        tokens = get_token_value(record, "total_tokens")
+
+        if tokens is not None:
+            daily[day] += tokens
 
     return dict(daily), undated_runs
 
@@ -132,14 +135,25 @@ def build_summary(records):
         "evaluated_runs": len(evaluated_runs),
         "end_to_end_successes": end_to_end_successes,
         "input_tokens": sum(
+        values
+        ) if (values := [
             get_token_value(r, "input_tokens") for r in records
-        ),
+            if get_token_value(r, "input_tokens") is not None
+        ]) else None,
+
         "output_tokens": sum(
+            values
+        ) if (values := [
             get_token_value(r, "output_tokens") for r in records
-        ),
+            if get_token_value(r, "output_tokens") is not None
+        ]) else None,
+
         "total_tokens": sum(
+            values
+        ) if (values := [
             get_token_value(r, "total_tokens") for r in records
-        ),
+            if get_token_value(r, "total_tokens") is not None
+        ]) else None,
     }
 
 

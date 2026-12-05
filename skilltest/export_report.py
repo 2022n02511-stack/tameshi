@@ -632,15 +632,40 @@ const runs = (data.runs || []).map((item, i) => {
 const experiments = data.experiments || [];
 
 function agg(list) {
-  const o = { runs: list.length, exec: 0, evaluated: 0, evalPassed: 0, e2e: 0,
-              tokens: 0, input: 0, output: 0, dur: 0, durN: 0 };
+  const o = {
+    runs: list.length, exec: 0, evaluated: 0, evalPassed: 0, e2e: 0,
+    tokens: null, input: null, output: null,
+    dur: 0, durN: 0,
+    tokenN: 0, inputN: 0, outputN: 0
+  };
+
   for (const r of list) {
     if (r.exec) o.exec++;
-    if (r.evalPassed != null) { o.evaluated++; if (r.evalPassed === true) o.evalPassed++; }
+    if (r.evalPassed != null) {
+      o.evaluated++;
+      if (r.evalPassed === true) o.evalPassed++;
+    }
     if (r.e2e) o.e2e++;
-    o.tokens += r.tokens || 0; o.input += r.input || 0; o.output += r.output || 0;
-    if (r.duration != null) { o.dur += r.duration; o.durN++; }
+
+    if (r.tokens !== null) {
+      o.tokens = (o.tokens ?? 0) + r.tokens;
+      o.tokenN++;
+    }
+    if (r.input !== null) {
+      o.input = (o.input ?? 0) + r.input;
+      o.inputN++;
+    }
+    if (r.output !== null) {
+      o.output = (o.output ?? 0) + r.output;
+      o.outputN++;
+    }
+
+    if (r.duration != null) {
+      o.dur += r.duration;
+      o.durN++;
+    }
   }
+
   o.avgDur = o.durN ? o.dur / o.durN : null;
   return o;
 }
@@ -793,11 +818,13 @@ function barList(entries, cls) {
     : empty("No condition data recorded.");
   g.append(figure("Success by condition", "Share of runs that executed and passed evaluation.", condRows));
 
-  const byPM = {};
-  for (const r of runs) {
-    const k = [r.provider, r.model].filter(Boolean).join(" \u00b7 ") || "Unknown";
-    byPM[k] = (byPM[k] || 0) + (r.tokens || 0);
-  }
+const byPM = {};
+for (const r of runs) {
+  if (r.tokens === null) continue;
+
+  const k = [r.provider, r.model].filter(Boolean).join(" \u00b7 ") || "Unknown";
+  byPM[k] = (byPM[k] || 0) + r.tokens;
+}
   g.append(figure("Token ledger", "Total tokens by provider and model.",
     barList(Object.entries(byPM).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, v, fmtTok(v)]))));
 
