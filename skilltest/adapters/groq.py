@@ -21,7 +21,6 @@ from openai import (
     APIStatusError,
 )
 
-MAX_TOOL_CALLS = 10
 
 VALID_TOOL_NAMES = {
     tool["name"] for tool in TOOL_DEFINITIONS
@@ -81,7 +80,14 @@ def convert_tools_to_groq():
 
 
 class GroqAdapter:
-    def __init__(self, model: str = "openai/gpt-oss-20b"):
+    def __init__(
+        self,
+        model: str = "openai/gpt-oss-20b",
+        max_tool_calls: int = 10,
+    ):
+        if max_tool_calls < 0:
+            raise ValueError("max_tool_calls cannot be negative")
+
         api_key = os.environ.get("GROQ_API_KEY")
 
         if not api_key:
@@ -95,6 +101,7 @@ class GroqAdapter:
         )
 
         self.model = model
+        self.max_tool_calls = max_tool_calls
 
     def list_models(self) -> list[str]:
         """Return active models available through this Groq account."""
@@ -104,7 +111,7 @@ class GroqAdapter:
             model.id
             for model in response.data
             if getattr(model, "active", True) is not False
-        )    
+        )  
 
     def run(self, task: AgentTask) -> AgentResult:
         started_at = perf_counter()
@@ -122,7 +129,7 @@ class GroqAdapter:
 
             tool_calls_used = 0
 
-            while tool_calls_used < MAX_TOOL_CALLS:
+            while tool_calls_used < self.max_tool_calls:
                 response = self.client.chat.completions.create(
                     model=self.model,
                     messages=messages,
@@ -171,10 +178,12 @@ class GroqAdapter:
                     tool_started_at = perf_counter()
 
                     try:
-                        if tool_name not in VALID_TOOL_NAMES:
+                        if tool_calls_used >= self.max_tool_calls:
                             raise ValueError(
-                                f"Unknown tool name: {tool_name}"
+                                "Tool-call limit reached; call was not executed"
                             )
+
+                        tool_calls_used += 1
 
                         arguments = json.loads(
                             tool_call.function.arguments

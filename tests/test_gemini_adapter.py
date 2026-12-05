@@ -1,6 +1,6 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-
+import pytest
 from skilltest.adapters.base import AgentTask
 from skilltest.adapters.gemini import GeminiAdapter
 
@@ -39,3 +39,40 @@ def test_gemini_adapter_handles_api_error(monkeypatch):
 
         assert result.success is False
         assert result.error is not None
+
+def test_gemini_adapter_default_max_tool_calls(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    with patch("skilltest.adapters.gemini.genai.Client"):
+        adapter = GeminiAdapter()
+
+    assert adapter.max_tool_calls == 10
+
+
+def test_gemini_adapter_custom_max_tool_calls(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    with patch("skilltest.adapters.gemini.genai.Client"):
+        adapter = GeminiAdapter(max_tool_calls=25)
+
+    assert adapter.max_tool_calls == 25
+
+
+def test_gemini_adapter_zero_max_tool_calls(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    with patch("skilltest.adapters.gemini.genai.Client"):
+        adapter = GeminiAdapter(max_tool_calls=0)
+
+    assert adapter.max_tool_calls == 0
+
+
+def test_gemini_adapter_rejects_negative_max_tool_calls(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    with patch("skilltest.adapters.gemini.genai.Client"):
+        with pytest.raises(
+            ValueError,
+            match="max_tool_calls cannot be negative",
+        ):
+            GeminiAdapter(max_tool_calls=-1)

@@ -14,7 +14,6 @@ from skilltest.tool_registry import (
     execute_registered_tool,
 )
 
-MAX_TOOL_CALLS = 10
 
 def classify_gemini_error(error):
     message = str(error).lower()
@@ -68,7 +67,14 @@ def convert_tools_to_gemini():
 
 
 class GeminiAdapter:
-    def __init__(self, model: str = "gemini-3.1-flash-lite"):
+    def __init__(
+    self,
+    model: str = "gemini-3.1-flash-lite",
+    max_tool_calls: int = 10,
+):
+        if max_tool_calls < 0:
+            raise ValueError("max_tool_calls cannot be negative")
+
         api_key = os.environ.get("GEMINI_API_KEY")
 
         if not api_key:
@@ -77,6 +83,7 @@ class GeminiAdapter:
         self.client = genai.Client(api_key=api_key)
         self.model = model
         self.tools = convert_tools_to_gemini()
+        self.max_tool_calls = max_tool_calls
 
     
     
@@ -120,7 +127,7 @@ class GeminiAdapter:
 
             tool_calls_used = 0
 
-            while tool_calls_used < MAX_TOOL_CALLS:
+            while tool_calls_used < self.max_tool_calls:
                 response = self.client.models.generate_content(
                     model=self.model,
                     contents=contents,
@@ -175,15 +182,22 @@ class GeminiAdapter:
                     arguments = dict(function_call.args or {})
                     tool_started_at = perf_counter()
 
-                    if tool_calls_used >= MAX_TOOL_CALLS:
+                    if tool_calls_used >= self.max_tool_calls:
                         function_result = {
                             "success": False,
-                            "error": "Tool-call limit reached",
+                            "error": "Tool-call limit reached; call was not executed",
                         }
                     else:
                         tool_calls_used += 1
 
                         try:
+                            valid_tool_names = {
+                                tool["name"] for tool in TOOL_DEFINITIONS
+                            }
+
+                            if tool_name not in valid_tool_names:
+                                raise ValueError(f"Unknown tool name: {tool_name}")
+
                             result = execute_registered_tool(
                                 tool_name,
                                 arguments,
