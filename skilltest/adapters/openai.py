@@ -27,11 +27,26 @@ VALID_TOOL_NAMES = {
 }
 
 
+
 def classify_openai_error(error):
     message = str(error).lower()
 
     if isinstance(error, (TimeoutError, APITimeoutError)):
         return "timeout"
+
+    if isinstance(error, APIStatusError):
+        status_code = error.status_code
+
+        if status_code == 429:
+            return "rate_limit"
+
+        if status_code >= 500:
+            return "server_error"
+
+        return "provider_api_error"
+
+    if isinstance(error, APIConnectionError):
+        return "connection_error"
 
     if "timeout" in message or "timed out" in message:
         return "timeout"
@@ -49,10 +64,8 @@ def classify_openai_error(error):
     ):
         return "malformed_tool_call"
 
-    if isinstance(error, (APIConnectionError, APIStatusError)):
-        return "provider_api_error"
-
     return "agent_error"
+
 
 
 def convert_tools_to_openai():
