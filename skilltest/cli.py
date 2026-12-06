@@ -17,6 +17,7 @@ from skilltest.export_report import (
     export_json_report,
     export_html_report,
     export_txt_report,
+    export_csv_report
 )
 
 from skilltest.artifact_report import (
@@ -106,7 +107,7 @@ def main():
 
     parser.add_argument(
         "--export",
-        choices=["json", "html", "txt"],
+        choices=["json", "html", "txt", "csv"],
         help="Export the archive report instead of displaying it",
     )
 
@@ -256,6 +257,7 @@ def main():
             "json": export_json_report,
             "html": export_html_report,
             "txt": export_txt_report,
+            "csv": export_csv_report,
         }
 
         if args.export:

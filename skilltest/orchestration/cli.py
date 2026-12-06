@@ -4,7 +4,7 @@ from pathlib import Path
 
 from skilltest.paths import get_default_runs_dir, get_resource_path
 from skilltest.task_loader import load_task
-
+from skilltest.comparison_report import display_comparison
 from skilltest.orchestration.dashboard import AgentDashboard
 from skilltest.orchestration.models import AgentConfig
 from skilltest.orchestration.runner import run_agents
@@ -104,6 +104,29 @@ def build_parser():
         required=True,
     )
 
+    compare = subparsers.add_parser(
+        "compare",
+        help="Compare benchmark results across providers and models.",
+    )
+
+    compare.add_argument(
+        "--provider",
+        default=None,
+        help="Filter results by provider.",
+    )
+
+    compare.add_argument(
+        "--model",
+        default=None,
+        help="Filter results by model.",
+    )
+
+    compare.add_argument(
+        "--runs-dir",
+        default=None,
+        help="Directory containing benchmark results.",
+    )
+
     same_task = subparsers.add_parser(
         "same-task",
         help="Run multiple agents against the same task.",
@@ -172,6 +195,18 @@ def build_parser():
 def main():
     parser = build_parser()
     args = parser.parse_args()
+
+    if args.mode == "compare":
+        display_comparison(
+            runs_dir=(
+                Path(args.runs_dir).expanduser()
+                if args.runs_dir
+                else get_default_runs_dir()
+            ),
+            provider=args.provider,
+            model=args.model,
+        )
+        return 0
 
     if args.parallel < 1:
         parser.error("--parallel must be at least 1")

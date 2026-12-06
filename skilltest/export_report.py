@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-
+import csv
 from skilltest.archive_report import (
     calculate_summary,
     discover_archive,
@@ -1237,5 +1237,83 @@ def export_txt_report(
         build_text_report(data),
         encoding="utf-8",
     )
+
+    return output_path
+
+
+
+def export_csv_report(
+    runs_dir,
+    provider=None,
+    model=None,
+    output_path=None,
+):
+    """Export individual benchmark runs as CSV rows."""
+    root = Path(runs_dir)
+
+    if output_path is None:
+        output_path = (
+            root / "reports" / "archive" / "archive-runs.csv"
+        )
+
+    output_path = Path(output_path)
+
+    data = build_archive_export(
+        runs_dir=root,
+        provider=provider,
+        model=model,
+    )
+
+    fieldnames = [
+        "run_id",
+        "task_id",
+        "provider",
+        "model",
+        "condition",
+        "agent_success",
+        "evaluation_passed",
+        "end_to_end_success",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "duration_seconds",
+        "failure_category",
+    ]
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with output_path.open(
+        "w",
+        newline="",
+        encoding="utf-8",
+    ) as csv_file:
+        writer = csv.DictWriter(
+            csv_file,
+            fieldnames=fieldnames,
+        )
+        writer.writeheader()
+
+        for item in data.get("runs", []):
+            record = item.get("record") or {}
+            agent_result = record.get("agent_result") or {}
+
+            writer.writerow({
+                "run_id": record.get("run_id"),
+                "task_id": record.get("task_id"),
+                "provider": record.get("provider"),
+                "model": record.get("model"),
+                "condition": record.get("condition"),
+                "agent_success": record.get("agent_success"),
+                "evaluation_passed": record.get("evaluation_passed"),
+                "end_to_end_success": record.get("end_to_end_success"),
+                "input_tokens": record.get("_input_tokens"),
+                "output_tokens": record.get("_output_tokens"),
+                "total_tokens": record.get("_total_tokens"),
+                "duration_seconds": agent_result.get("duration_seconds"),
+                "failure_category": (
+                    record.get("failure_category")
+                    or agent_result.get("failure_category")
+                ),
+            })
 
     return output_path

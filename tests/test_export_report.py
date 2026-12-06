@@ -388,3 +388,77 @@ def test_load_experiment_artifacts_rejects_external_experiment_path(
         "status": "unreadable",
         "data": None,
     }    
+
+
+def test_export_csv_report_writes_run_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **kwargs: {
+            "runs": [{
+                "record": {
+                    "run_id": "run-1",
+                    "task_id": "hello_world",
+                    "provider": "groq",
+                    "model": "test-model",
+                    "condition": "baseline",
+                    "agent_success": True,
+                    "evaluation_passed": True,
+                    "end_to_end_success": True,
+                    "_input_tokens": 100,
+                    "_output_tokens": 50,
+                    "_total_tokens": 150,
+                    "failure_category": None,
+                    "agent_result": {
+                        "duration_seconds": 2.5,
+                    },
+                }
+            }]
+        },
+    )
+
+    output = exporter.export_csv_report(tmp_path)
+
+    assert output.is_file()
+    assert output.name == "archive-runs.csv"
+
+    import csv
+
+    with output.open(newline="", encoding="utf-8") as csv_file:
+        rows = list(csv.DictReader(csv_file))
+
+    assert len(rows) == 1
+    assert rows[0]["run_id"] == "run-1"
+    assert rows[0]["task_id"] == "hello_world"
+    assert rows[0]["provider"] == "groq"
+    assert rows[0]["total_tokens"] == "150"
+    assert rows[0]["duration_seconds"] == "2.5"
+    assert rows[0]["end_to_end_success"] == "True"
+
+
+def test_export_csv_report_handles_missing_values(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **kwargs: {
+            "runs": [{
+                "record": {
+                    "run_id": "run-2",
+                    "agent_result": {},
+                }
+            }]
+        },
+    )
+
+    output = exporter.export_csv_report(tmp_path)
+
+    import csv
+
+    with output.open(newline="", encoding="utf-8") as csv_file:
+        rows = list(csv.DictReader(csv_file))
+
+    assert len(rows) == 1
+    assert rows[0]["run_id"] == "run-2"
+    assert rows[0]["provider"] == ""
+    assert rows[0]["total_tokens"] == ""
+    assert rows[0]["duration_seconds"] == ""
