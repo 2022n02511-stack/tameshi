@@ -4,14 +4,17 @@ from pathlib import Path
 
 from skilltest.paths import get_default_runs_dir, get_resource_path
 from skilltest.task_loader import load_task
-from skilltest.comparison_report import display_comparison
-from skilltest.orchestration.dashboard import AgentDashboard
-from skilltest.orchestration.models import AgentConfig
-from skilltest.orchestration.runner import run_agents
 from skilltest.comparison_report import (
     display_comparison,
     export_comparison_csv,
 )
+from skilltest.orchestration.analysis_manifest import (
+    load_analysis_manifest,
+)
+from skilltest.orchestration.analysis_runner import run_analysis_agents
+from skilltest.orchestration.dashboard import AgentDashboard
+from skilltest.orchestration.models import AgentConfig
+from skilltest.orchestration.runner import run_agents
 
 
 def run_agents_with_dashboard(
@@ -144,6 +147,32 @@ def build_parser():
         help="Directory containing benchmark results.",
     )
 
+    analysis = subparsers.add_parser(
+        "run",
+        help="Run read-only multi-file agent analysis from a JSON manifest.",
+    )
+
+    analysis.add_argument(
+        "--config",
+        required=True,
+        help="Path to the JSON analysis manifest.",
+    )
+
+    analysis.add_argument(
+        "--runs-dir",
+        default=None,
+        help="Directory for analysis results.",
+    )
+
+    analysis.add_argument(
+        "--provider-limit",
+        action="append",
+        type=parse_provider_limit,
+        default=[],
+        metavar="PROVIDER=LIMIT",
+        help="Limit concurrent agents for a provider. Can be repeated.",
+    )
+
     same_task = subparsers.add_parser(
         "same-task",
         help="Run multiple agents against the same task.",
@@ -236,6 +265,54 @@ def main():
             )
 
         return 0
+
+    if args.mode == "run":
+        try:
+            manifest = load_analysis_manifest(args.config)
+
+            result = run_analysis_agents(
+                manifest,
+                output_dir=(
+                    Path(args.runs_dir).expanduser()
+                    if args.runs_dir
+                    else None
+                ),
+                provider_limits=dict(args.provider_limit),
+            )
+
+        except KeyboardInterrupt:
+            print("\nAnalysis interrupted.")
+            return 130
+
+        except Exception as error:
+            parser.error(str(error))
+
+        completed = sum(
+            agent.status == "completed"
+            for agent in result.agents
+        )
+
+        failed = sum(
+            agent.status == "failed"
+            for agent in result.agents
+        )
+
+        print(
+            f"\nAnalysis complete: {completed} completed, "
+            f"{failed} failed."
+        )
+        print(f"Results directory: {result.results_dir}")
+
+        for agent in result.agents:
+            print(f"\n[{agent.agent_id}] {agent.status}")
+
+            if agent.error:
+                print(f"Error: {agent.error}")
+
+            if agent.response:
+                print(agent.response)
+
+        return 1 if failed else 0
 
     if args.parallel < 1:
         parser.error("--parallel must be at least 1")

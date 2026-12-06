@@ -121,8 +121,21 @@ def load_analysis_manifest(manifest_path):
             f"{field}.id",
         )
 
+        if (
+            agent_id in {".", ".."}
+            or "/" in agent_id
+            or "\\" in agent_id
+            or Path(agent_id).name != agent_id
+        ):
+            raise ValueError(
+                f"Invalid agent ID: {agent_id}. "
+                "Agent IDs must be safe directory names."
+            )
+
         if agent_id in agent_ids:
             raise ValueError(f"Duplicate agent ID: {agent_id}")
+
+        agent_ids.add(agent_id)
 
         agent_ids.add(agent_id)
 

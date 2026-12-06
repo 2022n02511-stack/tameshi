@@ -105,3 +105,22 @@ def test_rejects_duplicate_or_empty_agent_list(tmp_path):
 
     with pytest.raises(ValueError, match="non-empty list"):
         load_analysis_manifest(manifest)
+
+@pytest.mark.parametrize(
+    "agent_id",
+    [
+        "../outside",
+        "folder/agent",
+        r"..\outside",
+        ".",
+        "..",
+    ],
+)
+def test_rejects_unsafe_agent_ids(tmp_path, agent_id):
+    data = valid_data()
+    data["agents"][0]["id"] = agent_id
+
+    manifest, _, _ = create_manifest(tmp_path, data)
+
+    with pytest.raises(ValueError, match="Invalid agent ID"):
+        load_analysis_manifest(manifest)
