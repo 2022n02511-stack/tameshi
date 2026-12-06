@@ -19,6 +19,7 @@ from openai import (
     APITimeoutError,
     APIConnectionError,
     APIStatusError,
+    RateLimitError,
 )
 
 
@@ -26,11 +27,23 @@ VALID_TOOL_NAMES = {
     tool["name"] for tool in TOOL_DEFINITIONS
 }
 
+
 def classify_groq_error(error):
     message = str(error).lower()
 
     if isinstance(error, (TimeoutError, APITimeoutError)):
         return "timeout"
+
+    if isinstance(error, RateLimitError):
+        return "rate_limit"
+
+    if isinstance(error, APIConnectionError):
+        return "connection_error"
+
+    if isinstance(error, APIStatusError):
+        if error.status_code >= 500:
+            return "server_error"
+        return "provider_api_error"
 
     if "timeout" in message or "timed out" in message:
         return "timeout"
@@ -41,10 +54,8 @@ def classify_groq_error(error):
     if "failed to parse tool call arguments" in message or "tool_use_failed" in message:
         return "malformed_tool_call"
 
-    if isinstance(error, (APIConnectionError, APIStatusError)):
-        return "provider_api_error"
-
     return "agent_error"
+
 
 
 def convert_tools_to_groq():
