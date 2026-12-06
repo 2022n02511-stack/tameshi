@@ -17,6 +17,7 @@ from skilltest.orchestration.models import (
     OrchestrationResult,
 )
 from skilltest.runner import run_task
+from skilltest.orchestration.report import save_orchestration_report
 
 
 ADAPTERS = {
@@ -177,5 +178,12 @@ def run_agents(
 
         for future in as_completed(futures):
             future.result()
+
+    try:
+        save_orchestration_report(result)
+    except Exception as error:
+        result.report_error = (
+            f"{type(error).__name__}: {error}"
+        )
 
     return result

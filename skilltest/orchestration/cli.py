@@ -1,5 +1,6 @@
 
 import argparse
+import json
 from pathlib import Path
 
 from skilltest.paths import get_default_runs_dir, get_resource_path
@@ -19,6 +20,9 @@ from skilltest.orchestration.analysis_runner import (
 from skilltest.orchestration.dashboard import AgentDashboard
 from skilltest.orchestration.models import AgentConfig
 from skilltest.orchestration.runner import run_agents
+from skilltest.orchestration.report_dashboard import (
+    display_orchestration_report,
+)
 
 def initialize_agents_config(output_path="agents.json", force=False):
     output_path = Path(output_path).expanduser()
@@ -454,17 +458,34 @@ def main():
         print("\nOrchestration interrupted.")
         return 130
 
-    completed = sum(
-        agent.status == "completed"
-        for agent in result.agents
-    )
+    if result.report_file is not None:
+        try:
+            with result.report_file.open(
+                "r",
+                encoding="utf-8",
+            ) as file:
+                report = json.load(file)
+
+            display_orchestration_report(report)
+
+        except Exception as error:
+            print(
+                "Warning: Could not display orchestration report: "
+                f"{type(error).__name__}: {error}"
+            )
+
+    if result.report_error:
+        print(
+            "Warning: Could not save orchestration report: "
+            f"{result.report_error}"
+        )
 
     failed = sum(
         agent.status == "failed"
         for agent in result.agents
     )
 
-    return 1 if failed or result.summary_error else 0
+    return 1 if failed or result.report_error else 0
 
 
 if __name__ == "__main__":

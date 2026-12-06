@@ -39,3 +39,5 @@ class OrchestrationResult:
     mode: Literal["same_task", "different_tasks"]
     agents: list[AgentExecution] = field(default_factory=list)
     results_dir: Path | None = None
+    report_file: Path | None = None
+    report_error: str | None = None
