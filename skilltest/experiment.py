@@ -1,17 +1,328 @@
-
+import hashlib
 import json
+import math
 import random
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from time import monotonic
+
+from rich import box
+from rich.console import Console, Group
+from rich.live import Live
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
+
 from skilltest.paths import get_default_runs_dir
 from skilltest.runner import run_task
 from skilltest.task_loader import BenchmarkTask
-import hashlib
-from concurrent.futures import ThreadPoolExecutor
-
 
 CONDITIONS = ("baseline", "skill", "control")
 
+BLUE = "#4C8DFF"
+BLUE_DEEP = "#1F4FBF"
+STEEL = "#E6EDF7"
+MUTED = "#7F8AA3"
+
+STATUS_STYLES = {
+    "running": BLUE,
+    "passed": "green",
+    "completed": STEEL,
+    "test_failed": "yellow",
+    "failed": "red",
+}
+
+LEFT_W = 54
+RIGHT_W = 58
+GAP = 2
+OUTER_CHROME = 6          # outer border + padding
+SIDE_WIDTH = LEFT_W + GAP + RIGHT_W + OUTER_CHROME
+STACKED_WIDTH = 96
+
+
+# ------------------------------------------------------------
+# Dashboard helpers
+# ------------------------------------------------------------
+
+def fmt_tokens(value):
+    if value is None:
+        return "N/A"
+    value = int(value)
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f}M"
+    if value >= 1_000:
+        return f"{value / 1_000:.1f}K"
+    return str(value)
+
+
+def fmt_time(seconds):
+    seconds = int(seconds)
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def pct(value):
+    return f"{value:.1%}" if value is not None else "N/A"
+
+
+def rate_style(value):
+    if value is None:
+        return "dim"
+    if value >= 0.8:
+        return "green"
+    if value >= 0.5:
+        return "yellow"
+    return "red"
+
+
+def bar(done, total, width=30):
+    filled = round(width * done / total) if total else 0
+    text = Text()
+    text.append("█" * filled, style=BLUE)
+    text.append("░" * (width - filled), style=BLUE_DEEP)
+    return text
+
+
+def build_lane_track(history, statuses, slots, max_track):
+    """One block per experiment this worker has run, coloured by outcome."""
+    track = Text()
+    slots = max(slots, len(history))
+
+    if slots > max_track:
+        track.append("… ", style=MUTED)
+        history = history[-(max_track - 1):]
+        slots = max_track - 1
+
+    for index in range(slots):
+        if index < len(history):
+            style = STATUS_STYLES.get(statuses.get(history[index]), MUTED)
+            track.append("■ ", style=f"bold {style}")
+        else:
+            track.append("· ", style=MUTED)
+
+    return track
+
+
+def build_summary_box(summary, expected, width):
+    """Full per-condition summary: every figure from the old printout."""
+    table = Table(box=box.SIMPLE_HEAD, expand=True, padding=(0, 1))
+    table.add_column("Metric", style="bold", no_wrap=True)
+    for condition in CONDITIONS:
+        table.add_column(condition.capitalize(), justify="right", no_wrap=True)
+
+    def row(label, getter, style_of=None):
+        cells = []
+        for condition in CONDITIONS:
+            metrics = summary[condition]
+            value = getter(metrics)
+            style = style_of(metrics) if style_of else ""
+            cells.append(Text(str(value), style=style))
+        table.add_row(label, *cells)
+
+    row("Total runs", lambda m: f"{m['total_runs']}/{expected}")
+    row("Exec successes", lambda m: m["execution_successes"])
+    row(
+        "Exec failures",
+        lambda m: m["execution_failures"],
+        lambda m: "red" if m["execution_failures"] else "dim",
+    )
+    row("Evaluated runs", lambda m: m["evaluated_runs"])
+    row("Eval passed", lambda m: m["evaluation_passed_runs"])
+    row(
+        "Eval failed",
+        lambda m: m["evaluation_failed_runs"],
+        lambda m: "yellow" if m["evaluation_failed_runs"] else "dim",
+    )
+    row(
+        "Exec success rate",
+        lambda m: pct(m["execution_success_rate"]),
+        lambda m: rate_style(m["execution_success_rate"]),
+    )
+    row(
+        "Coding pass rate",
+        lambda m: pct(m["evaluation_pass_rate"]),
+        lambda m: rate_style(m["evaluation_pass_rate"]),
+    )
+    row(
+        "End-to-end rate",
+        lambda m: pct(m["end_to_end_success_rate"]),
+        lambda m: f"bold {rate_style(m['end_to_end_success_rate'])}",
+    )
+    row("Total tokens", lambda m: fmt_tokens(m["total_tokens"]))
+
+    parts = [table]
+
+    failure_lines = []
+    for condition in CONDITIONS:
+        categories = summary[condition]["failure_categories"]
+        if categories:
+            line = Text()
+            line.append(f"{condition:<9}", style="bold red")
+            line.append(
+                "  ".join(f"{k} {v}" for k, v in sorted(categories.items())),
+                style="red",
+            )
+            failure_lines.append(line)
+
+    if failure_lines:
+        parts.append(Text("Failure categories", style=f"bold {MUTED}"))
+        parts.extend(failure_lines)
+    else:
+        parts.append(Text("No failure categories recorded.", style="dim"))
+
+    return Panel(
+        Group(*parts),
+        title=Text("SUMMARY", style=f"bold {BLUE}"),
+        title_align="left",
+        border_style=BLUE_DEEP,
+        box=box.ROUNDED,
+        padding=(0, 1),
+        width=width,
+    )
+
+
+def build_experiment_dashboard(ui):
+    with ui["lock"]:
+        jobs = ui["jobs"]
+        statuses = dict(ui["statuses"])
+        errors = dict(ui["errors"])
+        started = dict(ui["started"])
+        lanes = [list(lane) for lane in ui["lanes"]]
+        results = list(ui["results_by_job"].values())
+
+    console_width = ui["console"].width
+    side = console_width >= SIDE_WIDTH
+    left_w = LEFT_W if side else min(console_width, STACKED_WIDTH) - OUTER_CHROME
+    bar_w = 28 if side else 30
+    max_track = 10 if side else 40
+
+    now = monotonic()
+    finished = ui["finished"]
+    end = ui["ended_at"] if ui["ended_at"] is not None else now
+    elapsed = end - ui["started_at"]
+
+    total = len(jobs)
+    done = sum(
+        1 for key in statuses
+        if statuses[key] in ("passed", "test_failed", "failed", "completed")
+    )
+
+    # ---- header ----
+    title = Text()
+    title.append("TAMESHI", style=f"bold {BLUE}")
+    title.append("  live experiment", style=MUTED)
+
+    meta = Text(
+        f"{ui['task_id']}  ·  {ui['provider']}  ·  {ui['model']}",
+        style=MUTED,
+        overflow="ellipsis",
+        no_wrap=True,
+    )
+
+    # ---- overall bar ----
+    state_label = {
+        None: ("RUNNING", BLUE),
+        "completed": ("DONE", "green"),
+        "failed": ("FAILED", "red"),
+    }[finished]
+
+    overall = Text()
+    overall.append(f"{state_label[0]:<8}", style=f"bold {state_label[1]}")
+    overall.append_text(bar(done, total, bar_w))
+    overall.append(f"  {done}/{total}  {fmt_time(elapsed)}", style=STEEL)
+
+    # ---- worker lanes ----
+    parallel = ui["parallel"]
+    slots = math.ceil(total / parallel) if parallel else total
+
+    lane_table = Table.grid(padding=(0, 2))
+    lane_table.add_column(no_wrap=True)
+    lane_table.add_column(no_wrap=True)
+    lane_table.add_column(no_wrap=True)
+
+    for index in range(parallel):
+        history = lanes[index] if index < len(lanes) else []
+        running = next(
+            (key for key in reversed(history)
+             if statuses.get(key) == "running"),
+            None,
+        )
+
+        if running is not None:
+            repetition, condition = running
+            seconds = now - started.get(running, now)
+            current = Text()
+            current.append("● ", style=f"bold {BLUE}")
+            current.append(f"{condition:<8}", style="bold")
+            current.append(
+                f" #{repetition} {fmt_time(seconds)}", style=MUTED,
+            )
+        else:
+            current = Text("done" if finished else "idle", style=MUTED)
+
+        lane_table.add_row(
+            Text(f"W{index + 1}", style=f"bold {BLUE}"),
+            build_lane_track(history, statuses, slots, max_track),
+            current,
+        )
+
+    left_parts = [title, meta, Text(""), overall, Text(""), lane_table]
+
+    # ---- recent errors ----
+    if errors:
+        left_parts.append(Text(""))
+        limit = max(20, left_w - 16)
+        for (repetition, condition), message in list(errors.items())[-3:]:
+            style = (
+                "yellow"
+                if statuses.get((repetition, condition)) == "test_failed"
+                else "red"
+            )
+            text = " ".join(str(message).split())
+            if len(text) > limit:
+                text = text[:limit - 1] + "…"
+            line = Text()
+            line.append(f"#{repetition} {condition:<8}", style=style)
+            line.append(text, style=MUTED)
+            left_parts.append(line)
+
+    left = Group(*left_parts)
+
+    # ---- summary (right side, or below when the terminal is narrow) ----
+    summary = summarize_results(results)
+    summary_box = build_summary_box(
+        summary,
+        ui["expected_per_condition"],
+        RIGHT_W if side else left_w,
+    )
+
+    if side:
+        body = Table.grid(padding=(0, GAP))
+        body.add_column(width=LEFT_W, no_wrap=True)
+        body.add_column(width=RIGHT_W)
+        body.add_row(left, summary_box)
+        panel_w = SIDE_WIDTH
+    else:
+        body = Group(left, Text(""), summary_box)
+        panel_w = min(console_width, STACKED_WIDTH)
+
+    return Panel(
+        body,
+        border_style=BLUE,
+        box=box.ROUNDED,
+        padding=(0, 2),
+        width=panel_w,
+    )
+
+class DynamicDashboard:
+    """Rebuild the dashboard whenever Rich refreshes the display."""
+
+    def __init__(self, ui):
+        self.ui = ui
+
+    def __rich_console__(self, console, options):
+        yield build_experiment_dashboard(self.ui)
 
 def summarize_results(results):
     summary = {}
@@ -95,6 +406,10 @@ def summarize_results(results):
 
     return summary
 
+
+# ------------------------------------------------------------
+# Experiment
+# ------------------------------------------------------------
 
 def run_experiment(
     task: BenchmarkTask,
@@ -193,14 +508,55 @@ def run_experiment(
 
             jobs.append((repetition, condition, context_file))
 
+    console = Console()
+    started_at = monotonic()
+
+    # Shared state for the live dashboard (all access goes through the lock).
+    ui = {
+        "lock": threading.Lock(),
+        "console": console,
+        "task_id": task.id,
+        "provider": provider,
+        "model": adapter.model,
+        "jobs": jobs,
+        "parallel": parallel,
+        "expected_per_condition": repetitions,
+        "statuses": {
+            (repetition, condition): "queued"
+            for repetition, condition, _ in jobs
+        },
+        "errors": {},
+        "started": {},
+        "lanes": [[] for _ in range(parallel)],
+        "results_by_job": {},
+        "started_at": started_at,
+        "ended_at": None,
+        "finished": None,
+    }
+
+    statuses = ui["statuses"]
+    errors = ui["errors"]
+    results_by_job = ui["results_by_job"]
+    lane_of = {}
+
+    def claim_lane():
+        name = threading.current_thread().name
+
+        with ui["lock"]:
+            if name not in lane_of:
+                lane_of[name] = min(len(lane_of), parallel - 1)
+
+            return lane_of[name]
+
     def execute_job(job):
         repetition, condition, context_file = job
+        key = (repetition, condition)
+        lane = claim_lane()
 
-        print(
-            f"\nExperiment {experiment_id[:8]} | "
-            f"Trial {repetition}/{repetitions} | "
-            f"Condition: {condition}"
-        )
+        with ui["lock"]:
+            statuses[key] = "running"
+            ui["started"][key] = monotonic()
+            ui["lanes"][lane].append(key)
 
         return run_task(
             task=task,
@@ -212,9 +568,74 @@ def run_experiment(
         )
 
     try:
-        with ThreadPoolExecutor(max_workers=parallel) as executor:
-            # executor.map preserves the original job order in its results.
-            results = list(executor.map(execute_job, jobs))
+        with Live(
+            DynamicDashboard(ui),
+            console=console,
+            refresh_per_second=8,
+        ):
+            try:
+                with ThreadPoolExecutor(
+                    max_workers=parallel,
+                    thread_name_prefix="tameshi-worker",
+                ) as executor:
+                    future_to_job = {
+                        executor.submit(execute_job, job): job
+                        for job in jobs
+                    }
+
+                    for future in as_completed(future_to_job):
+                        job = future_to_job[future]
+                        repetition, condition, _ = job
+                        key = (repetition, condition)
+
+                        try:
+                            result = future.result()
+                        except Exception as error:
+                            with ui["lock"]:
+                                statuses[key] = "failed"
+                                errors[key] = (
+                                    f"{type(error).__name__}: {error}"
+                                )
+                            continue
+
+                        with ui["lock"]:
+                            results_by_job[key] = result
+
+                            if not result.agent_success:
+                                statuses[key] = "failed"
+                                errors[key] = (
+                                    getattr(
+                                        result.agent_result,
+                                        "failure_category",
+                                        None,
+                                    )
+                                    or result.agent_result.error
+                                    or "Agent execution failed"
+                                )
+                            elif result.evaluation_passed is True:
+                                statuses[key] = "passed"
+                            elif result.evaluation_passed is False:
+                                statuses[key] = "test_failed"
+                                errors[key] = (
+                                    result.evaluation_error
+                                    or "Evaluation tests failed"
+                                )
+                            else:
+                                statuses[key] = "completed"
+
+                ui["finished"] = "completed"
+
+            except BaseException:
+                ui["finished"] = "failed"
+                raise
+
+            finally:
+                ui["ended_at"] = monotonic()
+
+        results = [
+            results_by_job[(repetition, condition)]
+            for repetition, condition, _ in jobs
+        ]
 
         for (repetition, condition, _), result in zip(jobs, results):
             execution_order.append({
@@ -247,7 +668,7 @@ def run_experiment(
     manifest_file.write_text(
         json.dumps(manifest, indent=2),
         encoding="utf-8",
-    )      
+    )
 
     summary = summarize_results(results)
 
@@ -264,24 +685,24 @@ def run_experiment(
         "execution_order": execution_order,
         "summary": summary,
         "runs": [
-    {
-        "run_id": result.run_id,
-        "condition": result.condition,
-        "agent_success": result.agent_success,
-        "evaluation_passed": result.evaluation_passed,
-        "result_file": str(result.result_file),
-        "failure_category": getattr(
-            result.agent_result,
-            "failure_category",
-            None,
-        ),
-        "end_to_end_success": (
-            result.agent_success
-            and result.evaluation_passed is True
-        ),
-    }
-    for result in results
-],
+            {
+                "run_id": result.run_id,
+                "condition": result.condition,
+                "agent_success": result.agent_success,
+                "evaluation_passed": result.evaluation_passed,
+                "result_file": str(result.result_file),
+                "failure_category": getattr(
+                    result.agent_result,
+                    "failure_category",
+                    None,
+                ),
+                "end_to_end_success": (
+                    result.agent_success
+                    and result.evaluation_passed is True
+                ),
+            }
+            for result in results
+        ],
     }
 
     experiment_file = experiment_directory / "experiment.json"
@@ -290,39 +711,5 @@ def run_experiment(
         json.dumps(experiment_record, indent=2),
         encoding="utf-8",
     )
-
-    print("\n========== EXPERIMENT SUMMARY ==========")
-
-    for condition, metrics in summary.items():
-        print(f"\n{condition.upper()}")
-        print(f"Total runs:              {metrics['total_runs']}")
-        print(f"Execution successes:     {metrics['execution_successes']}")
-        print(f"Execution failures:      {metrics['execution_failures']}")
-        print(f"Evaluated runs:          {metrics['evaluated_runs']}")
-        print(f"Evaluation passed:       {metrics['evaluation_passed_runs']}")
-        print(f"Evaluation failed:       {metrics['evaluation_failed_runs']}")
-
-        execution_rate = metrics["execution_success_rate"]
-        coding_rate = metrics["evaluation_pass_rate"]
-        overall_rate = metrics["end_to_end_success_rate"]
-
-        print(
-            f"Execution success rate:  "
-            f"{execution_rate:.1%}" if execution_rate is not None
-            else "Execution success rate:  N/A"
-        )
-        print(
-            f"Coding pass rate:        "
-            f"{coding_rate:.1%}" if coding_rate is not None
-            else "Coding pass rate:        N/A"
-        )
-        print(
-            f"End-to-end success rate: "
-            f"{overall_rate:.1%}" if overall_rate is not None
-            else "End-to-end success rate: N/A"
-        )
-
-        print(f"Failure categories:      {metrics['failure_categories']}")
-        print(f"Total tokens:            {metrics['total_tokens']}")
 
     return experiment_record
