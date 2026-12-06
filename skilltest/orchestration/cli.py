@@ -11,11 +11,38 @@ from skilltest.comparison_report import (
 from skilltest.orchestration.analysis_manifest import (
     load_analysis_manifest,
 )
-from skilltest.orchestration.analysis_runner import run_analysis_agents
+from skilltest.orchestration.analysis_runner import (
+    AnalysisAgentExecution,
+    AnalysisRunResult,
+    run_analysis_agents,
+)
 from skilltest.orchestration.dashboard import AgentDashboard
 from skilltest.orchestration.models import AgentConfig
 from skilltest.orchestration.runner import run_agents
 
+def initialize_agents_config(output_path="agents.json", force=False):
+    output_path = Path(output_path).expanduser()
+
+    if output_path.exists() and not force:
+        raise FileExistsError(
+            f"{output_path} already exists. "
+            "Use --force to overwrite it."
+        )
+
+    template_path = get_resource_path("agents.example.json")
+
+    if not template_path.is_file():
+        raise FileNotFoundError(
+            "Bundled agents.example.json template was not found."
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        template_path.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    return output_path
 
 def run_agents_with_dashboard(
     configs,
@@ -109,6 +136,23 @@ def build_parser():
     subparsers = parser.add_subparsers(
         dest="mode",
         required=True,
+    )
+
+    init = subparsers.add_parser(
+        "init",
+        help="Create a starter agents.json configuration.",
+    )
+
+    init.add_argument(
+        "--output",
+        default="agents.json",
+        help="Output configuration path (default: agents.json).",
+    )
+
+    init.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing configuration.",
     )
 
     compare = subparsers.add_parser(
@@ -242,6 +286,19 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
 
+    if args.mode == "init":
+        try:
+            output_path = initialize_agents_config(
+                args.output,
+                force=args.force,
+            )
+        except Exception as error:
+            parser.error(str(error))
+
+        print(f"Created agent configuration: {output_path}")
+        print("Edit the provider, model, task, and files before running it.")
+        return 0
+
     if args.mode == "compare":
         runs_dir = (
             Path(args.runs_dir).expanduser()
@@ -277,7 +334,10 @@ def main():
                     if args.runs_dir
                     else None
                 ),
-                provider_limits=dict(args.provider_limit),
+                provider_limits={
+                    **getattr(manifest, "provider_limits", {}),
+                    **dict(args.provider_limit),
+                },
             )
 
         except KeyboardInterrupt:
@@ -303,6 +363,12 @@ def main():
         )
         print(f"Results directory: {result.results_dir}")
 
+        if result.summary_error:
+            print(
+                f"Warning: Failed to save run summary: "
+                f"{result.summary_error}"
+            )
+
         for agent in result.agents:
             print(f"\n[{agent.agent_id}] {agent.status}")
 
@@ -312,7 +378,7 @@ def main():
             if agent.response:
                 print(agent.response)
 
-        return 1 if failed else 0
+        return 1 if failed or result.summary_error else 0
 
     if args.parallel < 1:
         parser.error("--parallel must be at least 1")
@@ -398,7 +464,7 @@ def main():
         for agent in result.agents
     )
 
-    return 1 if failed else 0
+    return 1 if failed or result.summary_error else 0
 
 
 if __name__ == "__main__":

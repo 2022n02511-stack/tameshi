@@ -1,176 +1,308 @@
 
-import threading
-import uuid
+import json
+from types import SimpleNamespace
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import nullcontext
-from pathlib import Path
-from time import monotonic
-
-from skilltest.adapters.base import AgentTask
-from skilltest.paths import get_default_runs_dir
 from skilltest.orchestration.analysis_manifest import (
-    load_analysis_manifest,
+    AnalysisAgentSpec,
+    AnalysisManifest,
 )
-from skilltest.orchestration.analysis_models import (
-    AnalysisExecution,
-    AnalysisRun,
-)
-from skilltest.orchestration.analysis_workspace import (
-    create_agent_workspace,
+from skilltest.orchestration.analysis_runner import (
+    run_analysis_agents,
 )
 from skilltest.orchestration.runner import ADAPTERS
+import threading
+import time
+import skilltest.orchestration.analysis_runner as analysis_runner
+
+def make_manifest(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    source = project / "example.py"
+    source.write_text("print('hello')", encoding="utf-8")
+
+    agent = AnalysisAgentSpec(
+        id="reviewer",
+        provider="groq",
+        model="test-model",
+        task="Review the code",
+        files=[source],
+    )
+
+    manifest = AnalysisManifest(
+        project_root=project,
+        parallel=1,
+        shared_files=[],
+        agents=[agent],
+    )
+
+    return manifest, source
 
 
-def run_analysis(
-    manifest_path,
-    *,
-    runs_dir=None,
-    provider_limits=None,
-    on_update=None,
-):
-    manifest = load_analysis_manifest(manifest_path)
+def test_run_analysis_agent_success(monkeypatch, tmp_path):
+    manifest, source = make_manifest(tmp_path)
+    captured = {}
 
-    provider_limits = provider_limits or {}
+    class FakeAdapter:
+        def __init__(self, **kwargs):
+            captured["adapter_kwargs"] = kwargs
 
-    for provider, limit in provider_limits.items():
-        if (
-            isinstance(limit, bool)
-            or not isinstance(limit, int)
-            or limit < 1
-        ):
-            raise ValueError(
-                f"Provider limit for {provider} must be a positive integer"
+        def run(self, task):
+            captured["task"] = task
+
+            assert (task.workspace / "example.py").is_file()
+
+            return SimpleNamespace(
+                success=True,
+                response="No issues found.",
+                error=None,
+                input_tokens=100,
+                output_tokens=50,
+                total_tokens=150,
+                duration_seconds=1.5,
+                tool_calls=[],
             )
 
-    for agent in manifest.agents:
-        if agent.provider not in ADAPTERS:
-            raise ValueError(
-                f"Unsupported provider: {agent.provider}"
-            )
+    monkeypatch.setitem(ADAPTERS, "groq", FakeAdapter)
 
-    run_id = uuid.uuid4().hex
-
-    results_dir = (
-        Path(runs_dir).expanduser()
-        if runs_dir
-        else get_default_runs_dir()
+    result = run_analysis_agents(
+        manifest,
+        output_dir=tmp_path / "runs",
     )
 
-    workspace_root = (
-        results_dir / "analysis" / run_id / "workspaces"
-    )
+    agent = result.agents[0]
 
-    workspace_root.mkdir(parents=True, exist_ok=False)
+    assert agent.status == "completed"
+    assert agent.response == "No issues found."
+    assert agent.error is None
+    assert agent.input_tokens == 100
+    assert agent.output_tokens == 50
+    assert agent.total_tokens == 150
 
-    executions = [
-        AnalysisExecution(agent_id=spec.id, spec=spec)
-        for spec in manifest.agents
-    ]
-
-    result = AnalysisRun(
-        run_id=run_id,
-        agents=executions,
-        results_dir=results_dir / "analysis" / run_id,
-    )
-
-    lock = threading.Lock()
-
-    provider_semaphores = {
-        provider: threading.BoundedSemaphore(limit)
-        for provider, limit in provider_limits.items()
+    assert captured["adapter_kwargs"] == {
+        "model": "test-model",
+        "max_tool_calls": 10,
+        "tool_profile": "read_only",
     }
 
-    def notify():
-        if on_update is not None:
-            on_update(result)
+    assert "read-only code review" in captured["task"].prompt
+    assert not captured["task"].workspace.exists()
+    assert source.read_text(encoding="utf-8") == "print('hello')"
 
-    def execute_agent(execution):
-        semaphore = provider_semaphores.get(
-            execution.spec.provider
+    result_file = (
+        result.results_dir / "reviewer" / "result.json"
+    )
+    summary_file = result.results_dir / "summary.json"
+
+    assert result_file.is_file()
+    assert summary_file.is_file()
+
+    saved_result = json.loads(result_file.read_text())
+    saved_summary = json.loads(summary_file.read_text())
+
+    assert saved_result["status"] == "completed"
+    assert saved_result["response"] == "No issues found."
+    assert saved_summary["completed"] == 1
+    assert saved_summary["failed"] == 0
+
+
+def test_run_analysis_agent_failure(monkeypatch, tmp_path):
+    manifest, _ = make_manifest(tmp_path)
+
+    class FakeAdapter:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self, task):
+            return SimpleNamespace(
+                success=False,
+                response="Review failed.",
+                error="Provider error",
+                input_tokens=10,
+                output_tokens=5,
+                total_tokens=15,
+                duration_seconds=0.5,
+                tool_calls=[],
+            )
+
+    monkeypatch.setitem(ADAPTERS, "groq", FakeAdapter)
+
+    result = run_analysis_agents(
+        manifest,
+        output_dir=tmp_path / "runs",
+    )
+
+    agent = result.agents[0]
+
+    assert agent.status == "failed"
+    assert agent.response == "Review failed."
+    assert agent.error == "Provider error"
+
+    summary = json.loads(
+        (result.results_dir / "summary.json").read_text()
+    )
+
+    assert summary["completed"] == 0
+    assert summary["failed"] == 1
+
+
+def test_run_analysis_rejects_invalid_max_tool_calls(tmp_path):
+    manifest, _ = make_manifest(tmp_path)
+
+    try:
+        run_analysis_agents(
+            manifest,
+            output_dir=tmp_path / "runs",
+            max_tool_calls=-1,
         )
+    except ValueError as error:
+        assert "max_tool_calls" in str(error)
+    else:
+        raise AssertionError("Expected ValueError")
 
-        provider_slot = (
-            semaphore if semaphore is not None else nullcontext()
-        )
+def test_provider_limit_uses_normalized_provider_name(
+    monkeypatch, tmp_path
+):
+    manifest, source = make_manifest(tmp_path)
 
-        try:
-            with provider_slot:
-                with lock:
-                    execution.status = "running"
-                    execution.started_at = monotonic()
+    second_agent = AnalysisAgentSpec(
+        id="reviewer-two",
+        provider="Groq",
+        model="test-model",
+        task="Review the code",
+        files=[source],
+    )
 
-                notify()
+    manifest.agents[0].provider = "Groq"
+    manifest.agents.append(second_agent)
+    manifest.parallel = 2
 
-                execution.workspace = create_agent_workspace(
-                    project_root=manifest.project_root,
-                    workspace_root=workspace_root,
-                    agent_id=execution.agent_id,
-                    files=execution.spec.files,
-                    shared_files=manifest.shared_files,
-                )
+    lock = threading.Lock()
+    active = 0
+    maximum_active = 0
 
-                adapter_class = ADAPTERS[execution.spec.provider]
+    class FakeAdapter:
+        def __init__(self, **kwargs):
+            pass
 
-                adapter = adapter_class(
-                    model=execution.spec.model,
-                    tool_profile="read_only",
-                )
+        def run(self, task):
+            nonlocal active, maximum_active
 
-                prompt = (
-                    "You are performing a read-only code review.\n"
-                    "You may inspect and search the files in your "
-                    "workspace, but you must not modify them.\n"
-                    "Only analyze the files provided in your workspace.\n\n"
-                    f"Review task:\n{execution.spec.task}\n\n"
-                    "Provide specific findings with file paths, line "
-                    "numbers where possible, severity, and explanations. "
-                    "If you find no issues, say so clearly."
-                )
-
-                agent_result = adapter.run(
-                    AgentTask(
-                        prompt=prompt,
-                        workspace=execution.workspace,
-                    )
-                )
-
-                with lock:
-                    execution.result = agent_result
-                    execution.status = (
-                        "completed"
-                        if agent_result.success
-                        else "failed"
-                    )
-
-                    if not agent_result.success:
-                        execution.error = agent_result.error
-
-        except Exception as error:
             with lock:
-                execution.error = (
-                    f"{type(error).__name__}: {error}"
-                )
-                execution.status = "failed"
+                active += 1
+                maximum_active = max(maximum_active, active)
 
-        finally:
+            time.sleep(0.1)
+
             with lock:
-                execution.finished_at = monotonic()
+                active -= 1
 
-            notify()
+            return SimpleNamespace(
+                success=True,
+                response="Review completed.",
+                error=None,
+                input_tokens=10,
+                output_tokens=5,
+                total_tokens=15,
+                duration_seconds=0.1,
+                tool_calls=[],
+            )
 
-    notify()
+    monkeypatch.setitem(ADAPTERS, "Groq", FakeAdapter)
 
-    with ThreadPoolExecutor(
-        max_workers=manifest.parallel,
-        thread_name_prefix="tameshi-analysis",
-    ) as executor:
-        futures = [
-            executor.submit(execute_agent, execution)
-            for execution in executions
-        ]
+    result = run_analysis_agents(
+        manifest,
+        output_dir=tmp_path / "runs",
+        provider_limits={"groq": 1},
+    )
 
-        for future in as_completed(futures):
-            future.result()
+    assert all(
+        agent.status == "completed"
+        for agent in result.agents
+    )
+    assert maximum_active == 1
 
-    return result
+def test_result_save_failure_preserves_agent_error(
+    monkeypatch, tmp_path
+):
+    manifest, _ = make_manifest(tmp_path)
+
+    class FakeAdapter:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self, task):
+            return SimpleNamespace(
+                success=False,
+                response="",
+                error="Original provider error",
+                input_tokens=10,
+                output_tokens=5,
+                total_tokens=15,
+                duration_seconds=0.5,
+                tool_calls=[],
+            )
+
+    def fail_save(results_dir, execution):
+        raise OSError("Disk write failed")
+
+    monkeypatch.setitem(ADAPTERS, "groq", FakeAdapter)
+    monkeypatch.setattr(
+        analysis_runner,
+        "save_agent_result",
+        fail_save,
+    )
+
+    result = run_analysis_agents(
+        manifest,
+        output_dir=tmp_path / "runs",
+    )
+
+    agent = result.agents[0]
+
+    assert agent.status == "failed"
+    assert "Original provider error" in agent.error
+    assert "Disk write failed" in agent.error
+
+def test_summary_save_failure_preserves_agent_results(
+    monkeypatch, tmp_path
+):
+    manifest, _ = make_manifest(tmp_path)
+
+    class FakeAdapter:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self, task):
+            return SimpleNamespace(
+                success=True,
+                response="Review completed.",
+                error=None,
+                input_tokens=10,
+                output_tokens=5,
+                total_tokens=15,
+                duration_seconds=0.5,
+                tool_calls=[],
+            )
+
+    def fail_summary(*args, **kwargs):
+        raise OSError("Summary disk write failed")
+
+    monkeypatch.setitem(ADAPTERS, "groq", FakeAdapter)
+    monkeypatch.setattr(
+        analysis_runner,
+        "save_run_summary",
+        fail_summary,
+    )
+
+    result = run_analysis_agents(
+        manifest,
+        output_dir=tmp_path / "runs",
+    )
+
+    assert result.agents[0].status == "completed"
+    assert result.agents[0].response == "Review completed."
+    assert result.summary_error == "Summary disk write failed"
+    assert (
+        result.results_dir / "reviewer" / "result.json"
+    ).is_file()

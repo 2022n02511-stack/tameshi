@@ -37,6 +37,7 @@ class AnalysisRunResult:
     run_id: str
     results_dir: Path
     agents: list[AnalysisAgentExecution] = field(default_factory=list)
+    summary_error: str | None = None
 
 
 def run_analysis_agents(
@@ -103,7 +104,7 @@ def run_analysis_agents(
                     f"Unsupported provider: {spec.provider}"
                 )
 
-            semaphore = provider_semaphores.get(spec.provider)
+            semaphore = provider_semaphores.get(spec.provider.lower())
 
             with semaphore if semaphore else _NoopContext():
                 adapter = adapter_class(
@@ -125,10 +126,15 @@ def run_analysis_agents(
 
                     prompt = (
                         f"{spec.task}\n\n"
-                        "You are performing a read-only code review. "
-                        "Do not attempt to modify, create, or delete files. "
-                        "Inspect only the files available in your workspace. "
-                        "Support findings with file paths and line numbers."
+                        "You are performing a read-only code review in an isolated workspace.\n"
+                        "Use the available tools to inspect the assigned files.\n"
+                        "Tool arguments MUST be valid JSON objects.\n"
+                        'For read_file, use {"path": "relative/path"}.\n'
+                        'For list_files, use {"path": "relative/directory"}.\n'
+                        'For search_files, use {"query": "text", "path": "relative/directory"}.\n'
+                        "Never modify, create, or delete files.\n"
+                        "Base your response on actual file contents.\n"
+                        "Return a substantive final response."
                     )
 
                     result = adapter.run(
@@ -150,8 +156,13 @@ def run_analysis_agents(
                 ]
 
                 execution.status = (
-                    "completed" if result.success else "failed"
+                    "completed"
+                    if result.success and result.response and result.response.strip()
+                    else "failed"
                 )
+
+                if result.success and not (result.response or "").strip():
+                    execution.error = "Agent returned an empty review."
 
         except Exception as error:
             execution.error = str(error)
@@ -161,7 +172,19 @@ def run_analysis_agents(
             if execution.duration_seconds is None:
                 execution.duration_seconds = monotonic() - started
 
-            save_agent_result(results_dir, execution)
+            try:
+                save_agent_result(results_dir, execution)
+            except Exception as save_error:
+                execution.status = "failed"
+
+                if execution.error:
+                    execution.error += (
+                        f"; additionally, failed to save result: {save_error}"
+                    )
+                else:
+                    execution.error = (
+                        f"Failed to save agent result: {save_error}"
+                    )
 
         return execution
 
@@ -174,12 +197,18 @@ def run_analysis_agents(
         for future in as_completed(futures):
             future.result()
 
-    save_run_summary(run_id, results_dir, executions)
+    summary_error = None
+
+    try:
+        save_run_summary(run_id, results_dir, executions)
+    except Exception as error:
+        summary_error = str(error)
 
     return AnalysisRunResult(
         run_id=run_id,
         results_dir=results_dir,
         agents=executions,
+        summary_error=summary_error,
     )
 
 

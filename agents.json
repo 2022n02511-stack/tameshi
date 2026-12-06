@@ -1,30 +1,43 @@
 
 {
+  "version": 1,
   "project_root": ".",
-  "parallel": 2,
-  "shared_files": [
-    "README.md",
-    "pyproject.toml"
-  ],
+  "execution": {
+    "parallel": 2,
+    "provider_limits": {
+      "groq": 2
+    }
+  },
+  "shared_files": [],
   "agents": [
     {
-      "id": "adapter-review",
+      "id": "orchestration-review",
+      "role": "analyst",
       "provider": "groq",
-      "model": "openai/gpt-oss-20b",
-      "task": "Review the provider adapters. Look for bugs, error-handling problems, retry issues, tool-calling problems, and inconsistencies between providers. Do not modify files. Provide findings with file names and line numbers.",
+      "model": "qwen/qwen3.8-27b",
+      "task": "Review the assigned orchestration code. Read the specified file and provide three findings. Do not modify files.",
+      "permissions": "read_only",
+      "workspace": {
+        "mode": "isolated"
+      },
+      "depends_on": [],
       "files": [
-        "skilltest/adapters/"
+        "skilltest/orchestration/analysis_runner.py"
       ]
     },
     {
-      "id": "orchestration-review",
+      "id": "test-review",
+      "role": "analyst",
       "provider": "groq",
-      "model": "llama-3.3-70b-versatile",
-      "task": "Review the orchestration implementation. Look for concurrency bugs, race conditions, error-handling issues, scalability problems, and missing test coverage. Do not modify files. Provide findings with file names and line numbers.",
+      "model": "qwen/qwen3.8-27b",
+      "task": "Review the assigned test code. Read the specified file and provide three observations. Do not modify files.",
+      "permissions": "read_only",
+      "workspace": {
+        "mode": "isolated"
+      },
+      "depends_on": [],
       "files": [
-        "skilltest/orchestration/",
-        "tests/test_orchestration.py",
-        "tests/test_orchestration_cli.py"
+        "tests/test_orchestration.py"
       ]
     }
   ]

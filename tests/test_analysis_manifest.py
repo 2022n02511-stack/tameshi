@@ -124,3 +124,51 @@ def test_rejects_unsafe_agent_ids(tmp_path, agent_id):
 
     with pytest.raises(ValueError, match="Invalid agent ID"):
         load_analysis_manifest(manifest)
+
+
+def test_loads_generalized_manifest_format(tmp_path):
+    data = valid_data()
+    data.pop("parallel")
+
+    data["version"] = 1
+    data["execution"] = {"parallel": 4}
+    data["agents"][0]["role"] = "reviewer"
+
+    manifest_path, _, _ = create_manifest(tmp_path, data)
+    manifest = load_analysis_manifest(manifest_path)
+
+    assert manifest.version == 1
+    assert manifest.parallel == 4
+    assert manifest.agents[0].role == "reviewer"
+    assert manifest.agents[0].permissions == "read_only"
+    assert manifest.agents[0].workspace_mode == "isolated"
+
+
+def test_rejects_read_write_permissions(tmp_path):
+    data = valid_data()
+    data["agents"][0]["permissions"] = "read_write"
+
+    manifest_path, _, _ = create_manifest(tmp_path, data)
+
+    with pytest.raises(ValueError, match="read_only"):
+        load_analysis_manifest(manifest_path)
+
+
+def test_rejects_non_isolated_workspace(tmp_path):
+    data = valid_data()
+    data["agents"][0]["workspace"] = {"mode": "shared"}
+
+    manifest_path, _, _ = create_manifest(tmp_path, data)
+
+    with pytest.raises(ValueError, match="isolated"):
+        load_analysis_manifest(manifest_path)
+
+
+def test_rejects_dependencies_until_scheduler_exists(tmp_path):
+    data = valid_data()
+    data["agents"][0]["depends_on"] = ["another-agent"]
+
+    manifest_path, _, _ = create_manifest(tmp_path, data)
+
+    with pytest.raises(ValueError, match="depends_on"):
+        load_analysis_manifest(manifest_path)
