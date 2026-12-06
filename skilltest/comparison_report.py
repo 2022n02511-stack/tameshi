@@ -8,6 +8,8 @@ from skilltest.archive_report import (
     discover_archive,
     end_to_end_outcome,
 )
+import csv
+from pathlib import Path
 
 
 
@@ -250,4 +252,59 @@ def display_comparison(
     console.print(dashboard)
 
 
+
+def export_comparison_csv(
+    runs_dir=None,
+    provider=None,
+    model=None,
+    output_path=None,
+):
+    """Export grouped benchmark comparisons to CSV."""
+    from skilltest.paths import get_default_runs_dir
+
+    if runs_dir is None:
+        runs_dir = get_default_runs_dir()
+
+    comparisons = build_comparison(
+        runs_dir=runs_dir,
+        provider=provider,
+        model=model,
+    )
+
+    if output_path is None:
+        output_path = (
+            Path(runs_dir)
+            / "reports"
+            / "comparison"
+            / "comparison.csv"
+        )
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fieldnames = [
+        "provider",
+        "model",
+        "condition",
+        "runs",
+        "successful",
+        "evaluated",
+        "success_rate",
+        "average_duration",
+        "average_tokens",
+    ]
+
+    with output_path.open(
+        "w",
+        newline="",
+        encoding="utf-8",
+    ) as csv_file:
+        writer = csv.DictWriter(
+            csv_file,
+            fieldnames=fieldnames,
+        )
+        writer.writeheader()
+        writer.writerows(comparisons)
+
+    return output_path
 

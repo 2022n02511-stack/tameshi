@@ -8,6 +8,10 @@ from skilltest.comparison_report import display_comparison
 from skilltest.orchestration.dashboard import AgentDashboard
 from skilltest.orchestration.models import AgentConfig
 from skilltest.orchestration.runner import run_agents
+from skilltest.comparison_report import (
+    display_comparison,
+    export_comparison_csv,
+)
 
 
 def run_agents_with_dashboard(
@@ -110,6 +114,19 @@ def build_parser():
     )
 
     compare.add_argument(
+        "--export",
+        choices=["csv"],
+        default=None,
+        help="Export comparison results as CSV.",
+    )
+
+    compare.add_argument(
+        "--output",
+        default=None,
+        help="Optional output CSV path.",
+    )
+
+    compare.add_argument(
         "--provider",
         default=None,
         help="Filter results by provider.",
@@ -197,15 +214,27 @@ def main():
     args = parser.parse_args()
 
     if args.mode == "compare":
-        display_comparison(
-            runs_dir=(
-                Path(args.runs_dir).expanduser()
-                if args.runs_dir
-                else get_default_runs_dir()
-            ),
-            provider=args.provider,
-            model=args.model,
+        runs_dir = (
+            Path(args.runs_dir).expanduser()
+            if args.runs_dir
+            else get_default_runs_dir()
         )
+
+        if args.export == "csv":
+            output_path = export_comparison_csv(
+                runs_dir=runs_dir,
+                provider=args.provider,
+                model=args.model,
+                output_path=args.output,
+            )
+            print(f"Comparison CSV exported to: {output_path}")
+        else:
+            display_comparison(
+                runs_dir=runs_dir,
+                provider=args.provider,
+                model=args.model,
+            )
+
         return 0
 
     if args.parallel < 1:
