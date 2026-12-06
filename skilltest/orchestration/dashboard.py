@@ -19,6 +19,8 @@ WIDE = 100          # shows provider · model and task columns
 MEDIUM = 76         # shows provider · model only
 PANEL_CHROME = 6    # panel border + padding
 CHROME_ROWS = 12    # fixed lines around the agent table
+DETAILS_W = 38      # width of the orchestration details panel
+MIN_AGENT_W = 84    # narrowest agent panel that keeps its columns readable
 
 STATUS_RANK = {"running": 0, "failed": 1, "queued": 2, "completed": 3}
 
@@ -123,6 +125,7 @@ class AgentDashboard:
     def __init__(self, console=None):
         self.console = console or Console()
         self._result = None
+        self._finalized = False
         self._lock = threading.Lock()
         self._live = None
 
@@ -148,11 +151,64 @@ class AgentDashboard:
         if self._live is not None:
             self._live.refresh()
 
+    def finalize(self):
+        """Mark orchestration as finished and refresh the dashboard."""
+        self._finalized = True
+
+        if self._live is not None:
+            self._live.refresh()
+
+    def render_details(self, result, width):
+        """Compact orchestration summary, sized to `width`."""
+        agents = result.agents
+        completed = sum(a.status == "completed" for a in agents)
+        failed = sum(a.status == "failed" for a in agents)
+        running = sum(a.status == "running" for a in agents)
+        queued = sum(a.status == "queued" for a in agents)
+
+        label_w = 8
+        value_w = max(10, width - 4 - label_w - 1)  # border + padding + gap
+
+        def tail(value, limit):
+            value = str(value)
+            return value if len(value) <= limit else "…" + value[-(limit - 1):]
+
+        def count(value, color):
+            return Text(str(value), style=f"bold {color}" if value else MUTED)
+
+        details = Table.grid(padding=(0, 1))
+        details.add_column(style=MUTED, width=label_w, no_wrap=True)
+        details.add_column(style=STEEL, width=value_w, no_wrap=True)
+
+        details.add_row("ID", tail(result.orchestration_id, value_w))
+        details.add_row("MODE", str(result.mode))
+        details.add_row("AGENTS", str(len(agents)))
+        details.add_row("DONE", count(completed, "green"))
+        details.add_row("FAILED", count(failed, "red"))
+        details.add_row("RUNNING", count(running, BLUE))
+        details.add_row("QUEUED", count(queued, STEEL))
+        details.add_row("OUT", tail(result.results_dir, value_w))
+
+        return Panel(
+            details,
+            title=Text("ORCHESTRATION", style=f"bold {BLUE}"),
+            title_align="left",
+            border_style=BLUE,
+            box=box.ROUNDED,
+            padding=(0, 1),
+            width=width,
+        )
+
     def __rich_console__(self, console, options):
         with self._lock:
             result = self._result
 
-        width = min(options.max_width, MAX_WIDTH)
+        side_by_side = options.max_width >= MIN_AGENT_W + 1 + DETAILS_W
+
+        if side_by_side:
+            width = min(MAX_WIDTH, options.max_width - DETAILS_W - 1)
+        else:
+            width = min(options.max_width, MAX_WIDTH)
 
         if result is None:
             yield Panel(
@@ -199,7 +255,7 @@ class AgentDashboard:
             overflow="ellipsis",
         )
 
-        # ---- overall bar ----
+        # ---- overall progress ----
         if not all_done:
             label, color = "RUNNING", BLUE
         elif failed:
@@ -210,13 +266,15 @@ class AgentDashboard:
         inner = width - PANEL_CHROME
         bar_width = max(10, min(40, inner - 28))
 
-        overall = Text()
-        overall.append(f"{label:<9}", style=f"bold {color}")
-        overall.append_text(bar(finished, total, bar_width))
-        overall.append(f"  {finished}/{total}  ", style=STEEL)
-        overall.append(fmt_elapsed(elapsed), style=STEEL)
+        progress = Text()
+        progress.append(f"{label:<9}", style=f"bold {color}")
+        progress.append_text(bar(finished, total, bar_width))
+        progress.append(f"  {finished}/{total}  ", style=STEEL)
+        progress.append(fmt_elapsed(elapsed), style=STEEL)
 
         counts = count_line(running, queued, completed, failed)
+
+        overall = Group(progress, Text(""), counts)
 
         # ---- errors (kept as a short footer, not extra table rows) ----
         errors = [a for a in agents if a.error][-3:]
@@ -259,7 +317,7 @@ class AgentDashboard:
         model_w = 26 if show_task else 22
         task_w = 16
 
-        columns = 3 + (1 if show_model else 0) + (1 if show_task else 0)
+        columns = 4 + (1 if show_model else 0) + (1 if show_task else 0)
         fixed = 2 + id_w + status_w + outcome_w + elapsed_w
         if show_model:
             fixed += model_w
@@ -348,7 +406,7 @@ class AgentDashboard:
 
             table.add_row(*cells)
 
-        parts = [title, meta, Text(""), overall, counts, Text(""), table]
+        parts = [title, meta, Text(""), overall, Text(""), table]
 
         if hidden:
             parts.append(
@@ -363,10 +421,30 @@ class AgentDashboard:
             parts.append(Text(""))
             parts.extend(error_lines)
 
-        yield Panel(
+        agent_panel = Panel(
             Group(*parts),
             border_style=BLUE,
             box=box.ROUNDED,
             padding=(0, 2),
             width=width,
         )
+
+        if side_by_side:
+            details_panel = self.render_details(result, DETAILS_W)
+
+            # Match heights so the two panels' borders line up.
+            agent_h = len(console.render_lines(
+                agent_panel, options.update(width=width, height=None), pad=False,
+            ))
+            details_h = len(console.render_lines(
+                details_panel, options.update(width=DETAILS_W, height=None), pad=False,
+            ))
+            details_panel.height = max(agent_h, details_h)
+
+            layout = Table.grid(padding=(0, 1))
+            layout.add_column(width=width, no_wrap=True)
+            layout.add_column(width=DETAILS_W, no_wrap=True)
+            layout.add_row(agent_panel, details_panel)
+            yield layout
+        else:
+            yield Group(agent_panel, self.render_details(result, width))

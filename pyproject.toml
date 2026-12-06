@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 tameshi = "skilltest.cli:main"
+tameshi-agents = "skilltest.orchestration.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["skilltest*"]
