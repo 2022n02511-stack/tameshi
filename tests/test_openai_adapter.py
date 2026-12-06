@@ -25,7 +25,11 @@ def test_openai_adapter_initializes(monkeypatch):
     with patch("skilltest.adapters.openai.OpenAI") as mock_openai:
         adapter = OpenAIAdapter()
 
-        mock_openai.assert_called_once_with(api_key="test-key")
+        mock_openai.assert_called_once()
+
+        kwargs = mock_openai.call_args.kwargs
+        assert kwargs["api_key"] == "test-key"
+        assert kwargs["max_retries"] == 0
         assert adapter.model == "gpt-4o-mini"
         assert adapter.max_tool_calls == 10
 

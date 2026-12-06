@@ -19,6 +19,7 @@ from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
 )
+from skilltest.adapters.retry import retry_api_call
 
 
 
@@ -116,7 +117,10 @@ class OpenAIAdapter:
                 "OPENAI_API_KEY environment variable is not set"
             )
 
-        self.client = OpenAI(api_key=api_key)
+        self.client = OpenAI(
+            api_key=api_key,
+            max_retries=0,
+        )
         self.model = model
         self.max_tool_calls = max_tool_calls
 
@@ -143,11 +147,19 @@ class OpenAIAdapter:
             tool_calls_used = 0
 
             while tool_calls_used < self.max_tool_calls:
-                response = self.client.chat.completions.create(
-                    model=self.model,
-                    messages=messages,
-                    tools=convert_tools_to_openai(),
-                    tool_choice="auto",
+                response = retry_api_call(
+                    lambda: self.client.chat.completions.create(
+                        model=self.model,
+                        messages=messages,
+                        tools=convert_tools_to_openai(),
+                        tool_choice="auto",
+                    ),
+                    should_retry=lambda error: classify_openai_error(error) in {
+                        "rate_limit",
+                        "server_error",
+                        "connection_error",
+                        "timeout",
+                    },
                 )
 
                 if response.usage:
@@ -261,9 +273,17 @@ class OpenAIAdapter:
                 ),
             })
 
-            final_response = self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
+            final_response = retry_api_call(
+                lambda: self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                ),
+                should_retry=lambda error: classify_openai_error(error) in {
+                    "rate_limit",
+                    "server_error",
+                    "connection_error",
+                    "timeout",
+                },
             )
 
             if final_response.usage:
