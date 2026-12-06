@@ -23,6 +23,12 @@ from skilltest.orchestration.runner import run_agents
 from skilltest.orchestration.report_dashboard import (
     display_orchestration_report,
 )
+from skilltest.orchestration.report_export import (
+    export_orchestration_json,
+    export_orchestration_html,
+    export_orchestration_txt,
+    export_orchestration_csv,
+)
 
 def initialize_agents_config(output_path="agents.json", force=False):
     output_path = Path(output_path).expanduser()
@@ -140,6 +146,31 @@ def build_parser():
     subparsers = parser.add_subparsers(
         dest="mode",
         required=True,
+    )
+
+    export_parser = subparsers.add_parser(
+        "export",
+        help="Export an existing orchestration report",
+    )
+
+    export_parser.add_argument(
+        "--report",
+        required=True,
+        type=Path,
+        help="Path to an existing orchestration report JSON file",
+    )
+
+    export_parser.add_argument(
+        "--format",
+        required=True,
+        choices=["json", "html", "txt", "csv"],
+        help="Export format",
+    )
+
+    export_parser.add_argument(
+        "--output",
+        type=Path,
+        help="Optional output file path",
     )
 
     init = subparsers.add_parser(
@@ -302,6 +333,28 @@ def main():
         print(f"Created agent configuration: {output_path}")
         print("Edit the provider, model, task, and files before running it.")
         return 0
+
+    if args.mode == "export":
+        exporters = {
+            "json": export_orchestration_json,
+            "html": export_orchestration_html,
+            "txt": export_orchestration_txt,
+            "csv": export_orchestration_csv,
+        }
+
+        try:
+            output = exporters[args.format](
+                args.report,
+                output_path=args.output,
+            )
+            print(f"Report exported: {output}")
+            return 0
+
+        except Exception as error:
+            parser.error(
+                f"Could not export orchestration report: "
+                f"{type(error).__name__}: {error}"
+            )
 
     if args.mode == "compare":
         runs_dir = (
