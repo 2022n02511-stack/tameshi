@@ -84,7 +84,7 @@ def test_classify_claude_connection_error():
 
     error = anthropic.APIConnectionError(request=None)
 
-    assert classify_claude_error(error) == "provider_api_error"
+    assert classify_claude_error(error) == "connection_error"
 
 
 def test_classify_claude_unknown_error():

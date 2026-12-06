@@ -15,11 +15,19 @@ from skilltest.tool_registry import (
 )
 
 
+
 def classify_gemini_error(error):
     message = str(error).lower()
 
     if isinstance(error, TimeoutError) or "timeout" in message or "timed out" in message:
         return "timeout"
+
+    if isinstance(error, genai_errors.APIError):
+        if error.code == 429:
+            return "rate_limit"
+        if error.code >= 500:
+            return "server_error"
+        return "provider_api_error"
 
     if "attempted to call tool" in message or "not in request.tools" in message:
         return "invalid_tool_name"
@@ -27,10 +35,8 @@ def classify_gemini_error(error):
     if "failed to parse tool call arguments" in message or "tool_use_failed" in message:
         return "malformed_tool_call"
 
-    if isinstance(error, genai_errors.APIError):
-        return "provider_api_error"
-
     return "agent_error"
+
 
 
 def convert_tools_to_gemini():

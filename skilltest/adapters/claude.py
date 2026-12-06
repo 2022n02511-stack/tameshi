@@ -16,20 +16,26 @@ from skilltest.tool_registry import (
 )
 
 
+
 def classify_claude_error(error):
     message = str(error).lower()
 
     if isinstance(error, (TimeoutError, anthropic.APITimeoutError)):
         return "timeout"
 
-    if "timeout" in message or "timed out" in message:
-        return "timeout"
+    if isinstance(error, anthropic.RateLimitError):
+        return "rate_limit"
 
     if isinstance(error, anthropic.APIConnectionError):
-        return "provider_api_error"
+        return "connection_error"
 
     if isinstance(error, anthropic.APIStatusError):
+        if error.status_code >= 500:
+            return "server_error"
         return "provider_api_error"
+
+    if "timeout" in message or "timed out" in message:
+        return "timeout"
 
     if "unknown tool" in message or "invalid tool" in message:
         return "invalid_tool_name"
@@ -38,6 +44,7 @@ def classify_claude_error(error):
         return "malformed_tool_call"
 
     return "agent_error"
+
 
 
 def convert_tools_to_claude():

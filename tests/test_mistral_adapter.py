@@ -64,7 +64,11 @@ def test_mistral_adapter_initializes(monkeypatch):
     with patch("skilltest.adapters.mistral.Mistral") as mock_mistral:
         adapter = MistralAdapter()
 
-    mock_mistral.assert_called_once_with(api_key="test-key")
+    mock_mistral.assert_called_once()
+
+    kwargs = mock_mistral.call_args.kwargs
+    assert kwargs["api_key"] == "test-key"
+    assert kwargs["retry_config"].strategy == "none"
     assert adapter.model == "mistral-small-latest"
     assert adapter.max_tool_calls == 10
 

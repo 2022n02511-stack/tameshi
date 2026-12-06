@@ -2,7 +2,15 @@
 import json
 import os
 from time import perf_counter
+import httpx
 
+from mistralai.client.errors import (
+    SDKError,
+    HTTPValidationError,
+    ResponseValidationError,
+    NoResponseError,
+)
+from mistralai.client.utils.retries import RetryConfig, BackoffStrategy
 from mistralai.client import Mistral
 from skilltest.adapters.base import (
     AgentTask,
@@ -22,28 +30,56 @@ VALID_TOOL_NAMES = {
 
 def classify_mistral_error(error):
     message = str(error).lower()
-    error_name = type(error).__name__.lower()
 
-    if (
-        isinstance(error, TimeoutError)
-        or "timeout" in message
-        or "timed out" in message
-        or "timeout" in error_name
+    if isinstance(error, (TimeoutError, httpx.TimeoutException)):
+        return "timeout"
+
+    if isinstance(error, (httpx.ConnectError, httpx.NetworkError)):
+        return "connection_error"
+
+    if isinstance(error, NoResponseError):
+        return "connection_error"
+
+    response = getattr(error, "raw_response", None)
+
+    if response is None:
+        response = getattr(error, "response", None)
+
+    if response is not None:
+        status_code = getattr(response, "status_code", None)
+
+        if status_code == 429:
+            return "rate_limit"
+
+        if status_code is not None and status_code >= 500:
+            return "server_error"
+
+        if status_code is not None:
+            return "provider_api_error"
+
+    if isinstance(
+        error,
+        (SDKError, HTTPValidationError, ResponseValidationError),
     ):
+        return "provider_api_error"
+
+    if "timeout" in message or "timed out" in message:
         return "timeout"
 
     if "unknown tool" in message or "invalid tool" in message:
         return "invalid_tool_name"
 
-    if "tool call" in message and (
-        "parse" in message or "malformed" in message
+    if (
+        "tool input" in message
+        or "tool arguments" in message
+        or "malformed tool call" in message
+        or "failed to parse tool call" in message
     ):
         return "malformed_tool_call"
 
     if (
-        type(error).__module__.startswith("mistralai")
-        or "connection" in error_name
-        or "status" in error_name
+        type(error).__name__ == "APIConnectionError"
+        and type(error).__module__.startswith("mistralai")
     ):
         return "provider_api_error"
 
@@ -109,7 +145,19 @@ class MistralAdapter:
                 "MISTRAL_API_KEY environment variable is not set"
             )
 
-        self.client = Mistral(api_key=api_key)
+        self.client = Mistral(
+            api_key=api_key,
+            retry_config=RetryConfig(
+                strategy="none",
+                backoff=BackoffStrategy(
+                    initial_interval=1000,
+                    max_interval=30000,
+                    exponent=2.0,
+                    max_elapsed_time=30000,
+                ),
+                retry_connection_errors=False,
+            ),
+        )
         self.model = model
         self.max_tool_calls = max_tool_calls
         self.tools = convert_tools_to_mistral()
