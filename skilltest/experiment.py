@@ -7,6 +7,7 @@ from skilltest.paths import get_default_runs_dir
 from skilltest.runner import run_task
 from skilltest.task_loader import BenchmarkTask
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 
 
 CONDITIONS = ("baseline", "skill", "control")
@@ -102,11 +103,15 @@ def run_experiment(
     skill_file: Path,
     control_file: Path,
     repetitions: int = 5,
+    parallel: int = 1,
     runs_dir: Path | None = None,
     seed: int = 42,
 ):
     if repetitions < 1:
         raise ValueError("Repetitions must be at least 1")
+
+    if parallel < 1:
+        raise ValueError("Parallel must be at least 1")
 
     skill_file = Path(skill_file).resolve()
     control_file = Path(control_file).resolve()
@@ -172,43 +177,51 @@ def run_experiment(
     execution_order = []
 
     rng = random.Random(seed)
+    jobs = []
+
+    for repetition in range(1, repetitions + 1):
+        conditions = list(CONDITIONS)
+        rng.shuffle(conditions)
+
+        for condition in conditions:
+            context_file = None
+
+            if condition == "skill":
+                context_file = skill_file
+            elif condition == "control":
+                context_file = control_file
+
+            jobs.append((repetition, condition, context_file))
+
+    def execute_job(job):
+        repetition, condition, context_file = job
+
+        print(
+            f"\nExperiment {experiment_id[:8]} | "
+            f"Trial {repetition}/{repetitions} | "
+            f"Condition: {condition}"
+        )
+
+        return run_task(
+            task=task,
+            adapter=adapter,
+            provider=provider,
+            runs_dir=experiment_directory / "runs",
+            condition=condition,
+            context_file=context_file,
+        )
 
     try:
-        for repetition in range(1, repetitions + 1):
-            conditions = list(CONDITIONS)
-            rng.shuffle(conditions)
+        with ThreadPoolExecutor(max_workers=parallel) as executor:
+            # executor.map preserves the original job order in its results.
+            results = list(executor.map(execute_job, jobs))
 
-            for condition in conditions:
-                context_file = None
-
-                if condition == "skill":
-                    context_file = skill_file
-
-                elif condition == "control":
-                    context_file = control_file
-
-                print(
-                    f"\nExperiment {experiment_id[:8]} | "
-                    f"Trial {repetition}/{repetitions} | "
-                    f"Condition: {condition}"
-                )
-
-                result = run_task(
-                    task=task,
-                    adapter=adapter,
-                    provider=provider,
-                    runs_dir=experiment_directory / "runs",
-                    condition=condition,
-                    context_file=context_file,
-                )
-
-                results.append(result)
-
-                execution_order.append({
-                    "trial": repetition,
-                    "condition": condition,
-                    "run_id": result.run_id,
-                })
+        for (repetition, condition, _), result in zip(jobs, results):
+            execution_order.append({
+                "trial": repetition,
+                "condition": condition,
+                "run_id": result.run_id,
+            })
 
     except BaseException as error:
         manifest["status"] = "failed"

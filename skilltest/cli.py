@@ -124,6 +124,13 @@ def main():
     )
 
     parser.add_argument(
+        "--parallel",
+        type=int,
+        default=1,
+        help="Maximum concurrent runs in an experiment (default: 1)",
+    )
+
+    parser.add_argument(
         "--skill",
         help="Path to the skill document",
     )
@@ -226,6 +233,8 @@ def main():
 
         if args.repetitions < 1:
             parser.error("--repetitions must be at least 1")
+        if args.parallel < 1:
+            parser.error("--parallel must be at least 1")    
 
     # --------------------------------------------------------
     # Report-only commands
@@ -379,6 +388,7 @@ def main():
             skill_file=args.skill,
             control_file=args.control,
             repetitions=args.repetitions,
+            parallel=args.parallel,
             runs_dir=args.runs_dir,
         )
 
