@@ -3,7 +3,7 @@ import json
 import os
 from time import perf_counter
 import httpx
-
+from skilltest.adapters.retry import retry_api_call
 from mistralai.client.errors import (
     SDKError,
     HTTPValidationError,
@@ -185,11 +185,19 @@ class MistralAdapter:
             tool_calls_used = 0
 
             while tool_calls_used < self.max_tool_calls:
-                response = self.client.chat.complete(
-                    model=self.model,
-                    messages=messages,
-                    tools=self.tools,
-                    tool_choice="auto",
+                response = retry_api_call(
+                    lambda: self.client.chat.complete(
+                        model=self.model,
+                        messages=messages,
+                        tools=self.tools,
+                        tool_choice="auto",
+                    ),
+                    should_retry=lambda error: classify_mistral_error(error) in {
+                        "rate_limit",
+                        "server_error",
+                        "connection_error",
+                        "timeout",
+                    },
                 )
 
                 if response.usage:
@@ -292,9 +300,17 @@ class MistralAdapter:
                 ),
             })
 
-            final_response = self.client.chat.complete(
-                model=self.model,
-                messages=messages,
+            final_response = retry_api_call(
+                lambda: self.client.chat.complete(
+                    model=self.model,
+                    messages=messages,
+                ),
+                should_retry=lambda error: classify_mistral_error(error) in {
+                    "rate_limit",
+                    "server_error",
+                    "connection_error",
+                    "timeout",
+                },
             )
 
             if final_response.usage:
