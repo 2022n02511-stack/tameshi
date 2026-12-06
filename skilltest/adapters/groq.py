@@ -3,7 +3,13 @@ import os
 import json
 from time import perf_counter
 
-from openai import OpenAI
+from openai import (
+    OpenAI,
+    APITimeoutError,
+    APIConnectionError,
+    APIStatusError,
+    RateLimitError,
+)
 
 from skilltest.adapters.base import (
     AgentTask,
@@ -13,21 +19,9 @@ from skilltest.adapters.base import (
 from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
+    get_tool_definitions,
 )
-from openai import (
-    OpenAI,
-    APITimeoutError,
-    APIConnectionError,
-    APIStatusError,
-    RateLimitError,
-)
-
 from skilltest.adapters.retry import retry_api_call
-
-
-VALID_TOOL_NAMES = {
-    tool["name"] for tool in TOOL_DEFINITIONS
-}
 
 
 def classify_groq_error(error):
@@ -59,11 +53,13 @@ def classify_groq_error(error):
     return "agent_error"
 
 
+def convert_tools_to_groq(tool_definitions=None):
+    if tool_definitions is None:
+        tool_definitions = TOOL_DEFINITIONS
 
-def convert_tools_to_groq():
     groq_tools = []
 
-    for tool in TOOL_DEFINITIONS:
+    for tool in tool_definitions:
         properties = {}
         required = []
 
@@ -97,6 +93,7 @@ class GroqAdapter:
         self,
         model: str = "openai/gpt-oss-20b",
         max_tool_calls: int = 10,
+        tool_profile: str = "full",
     ):
         if max_tool_calls < 0:
             raise ValueError("max_tool_calls cannot be negative")
@@ -116,6 +113,11 @@ class GroqAdapter:
 
         self.model = model
         self.max_tool_calls = max_tool_calls
+        self.tool_profile = tool_profile
+        self.tool_definitions = get_tool_definitions(tool_profile)
+        self.valid_tool_names = {
+            tool["name"] for tool in self.tool_definitions
+        }
 
     def list_models(self) -> list[str]:
         """Return active models available through this Groq account."""
@@ -125,7 +127,7 @@ class GroqAdapter:
             model.id
             for model in response.data
             if getattr(model, "active", True) is not False
-        )  
+        )
 
     def run(self, task: AgentTask) -> AgentResult:
         started_at = perf_counter()
@@ -148,7 +150,9 @@ class GroqAdapter:
                     lambda: self.client.chat.completions.create(
                         model=self.model,
                         messages=messages,
-                        tools=convert_tools_to_groq(),
+                        tools=convert_tools_to_groq(
+                            self.tool_definitions
+                        ),
                         tool_choice="auto",
                     ),
                     should_retry=lambda error: classify_groq_error(error) in {
@@ -207,6 +211,11 @@ class GroqAdapter:
 
                         tool_calls_used += 1
 
+                        if tool_name not in self.valid_tool_names:
+                            raise ValueError(
+                                f"Unknown tool name: {tool_name}"
+                            )
+
                         arguments = json.loads(
                             tool_call.function.arguments
                         )
@@ -220,6 +229,7 @@ class GroqAdapter:
                             tool_name,
                             arguments,
                             task.workspace,
+                            tool_profile=self.tool_profile,
                         )
 
                         result = {

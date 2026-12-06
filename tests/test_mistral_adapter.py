@@ -220,6 +220,7 @@ def test_mistral_run_executes_tool_call(monkeypatch, tmp_path):
         "list_files",
         {"path": "."},
         tmp_path,
+        tool_profile="full",
     )
 
     assert result.success is True
