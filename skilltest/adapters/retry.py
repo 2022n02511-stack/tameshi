@@ -1,6 +1,9 @@
 
 import random
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
 
 
 def get_retry_after(error):
@@ -27,7 +30,23 @@ def get_retry_after(error):
         except (TypeError, ValueError):
             pass
 
+        try:
+            retry_at = parsedate_to_datetime(retry_after)
+
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+
+            delay = (
+                retry_at - datetime.now(timezone.utc)
+            ).total_seconds()
+
+            return max(0.0, delay)
+
+        except (TypeError, ValueError, OverflowError):
+            pass
+
     return None
+
 
 
 def retry_api_call(
