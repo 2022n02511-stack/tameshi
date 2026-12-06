@@ -85,6 +85,59 @@ def build_comparison(runs_dir, provider=None, model=None):
 
 
 
+def build_improvement_comparison(comparisons):
+    """Compare skill results against baseline for each provider/model."""
+    grouped = {}
+
+    for item in comparisons:
+        key = (item["provider"], item["model"])
+        grouped.setdefault(key, {})[item["condition"]] = item
+
+    results = []
+
+    for (provider, model), conditions in sorted(grouped.items()):
+        baseline = conditions.get("baseline")
+        skill = conditions.get("skill")
+
+        if baseline is None and skill is None:
+            continue
+
+        def difference(baseline_value, skill_value):
+            if baseline_value is None or skill_value is None:
+                return None
+            return skill_value - baseline_value
+
+        def improvement_percent(baseline_value, skill_value):
+            if (
+                baseline_value is None
+                or skill_value is None
+                or baseline_value == 0
+            ):
+                return None
+            return (
+                (baseline_value - skill_value)
+                / baseline_value
+            ) * 100
+
+        results.append({
+            "provider": provider,
+            "model": model,
+            "success_change": difference(
+                baseline["success_rate"] if baseline else None,
+                skill["success_rate"] if skill else None,
+            ),
+            "duration_improvement": improvement_percent(
+                baseline["average_duration"] if baseline else None,
+                skill["average_duration"] if skill else None,
+            ),
+            "token_reduction": improvement_percent(
+                baseline["average_tokens"] if baseline else None,
+                skill["average_tokens"] if skill else None,
+            ),
+        })
+
+    return results
+
 
 def display_comparison(
     runs_dir=None,
@@ -252,6 +305,50 @@ def display_comparison(
     console.print(dashboard)
 
 
+    # Baseline versus skill improvement analysis.
+    improvements = build_improvement_comparison(comparisons)
+
+    if improvements:
+        impact_table = Table(
+            title="[bold cyan]Baseline → Skill Impact[/bold cyan]",
+            show_lines=True,
+            header_style="bold cyan",
+            expand=True,
+        )
+
+        impact_table.add_column("Provider")
+        impact_table.add_column("Model")
+        impact_table.add_column("Success Δ", justify="right")
+        impact_table.add_column("Faster / Slower", justify="right")
+        impact_table.add_column("Token Reduction", justify="right")
+
+        def format_delta(value, suffix=""):
+            if value is None:
+                return "N/A"
+
+            color = "green" if value > 0 else "red" if value < 0 else "yellow"
+            sign = "+" if value > 0 else ""
+
+            return f"[{color}]{sign}{value:.2f}{suffix}[/{color}]"
+
+        for item in improvements:
+            success = item["success_change"]
+
+            impact_table.add_row(
+                item["provider"],
+                item["model"],
+                format_delta(
+                    success * 100 if success is not None else None,
+                    " pp",
+                ),
+                format_delta(item["duration_improvement"], "%"),
+                format_delta(item["token_reduction"], "%"),
+            )
+
+        console.print(impact_table)
+
+
+
 
 def export_comparison_csv(
     runs_dir=None,
@@ -270,6 +367,20 @@ def export_comparison_csv(
         provider=provider,
         model=model,
     )
+
+    improvements = build_improvement_comparison(comparisons)
+
+    improvement_lookup = {
+        (item["provider"], item["model"]): item
+        for item in improvements
+    }
+
+    for item in comparisons:
+        improvement = improvement_lookup.get(
+            (item["provider"], item["model"]),
+            {},
+        )
+        item.update(improvement)
 
     if output_path is None:
         output_path = (
@@ -292,6 +403,9 @@ def export_comparison_csv(
         "success_rate",
         "average_duration",
         "average_tokens",
+        "success_change",
+        "duration_improvement",
+        "token_reduction",
     ]
 
     with output_path.open(

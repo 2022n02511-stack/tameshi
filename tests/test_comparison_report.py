@@ -1,5 +1,7 @@
 
 from skilltest.comparison_report import build_comparison
+from skilltest.comparison_report import build_improvement_comparison
+import pytest
 
 
 def make_run(
@@ -103,3 +105,49 @@ def test_build_comparison_uses_end_to_end_outcome(tmp_path, monkeypatch):
     assert result[0]["successful"] == 0
     assert result[0]["evaluated"] == 1
     assert result[0]["success_rate"] == 0.0
+
+def test_build_improvement_comparison():
+    comparisons = [
+        {
+            "provider": "groq",
+            "model": "test-model",
+            "condition": "baseline",
+            "success_rate": 0.80,
+            "average_duration": 2.0,
+            "average_tokens": 1000,
+        },
+        {
+            "provider": "groq",
+            "model": "test-model",
+            "condition": "skill",
+            "success_rate": 0.90,
+            "average_duration": 1.5,
+            "average_tokens": 800,
+        },
+    ]
+
+    result = build_improvement_comparison(comparisons)
+
+    assert len(result) == 1
+    assert result[0]["success_change"] == pytest.approx(0.10)
+    assert result[0]["duration_improvement"] == 25.0
+    assert result[0]["token_reduction"] == 20.0
+
+
+def test_build_improvement_comparison_handles_missing_baseline():
+    comparisons = [
+        {
+            "provider": "groq",
+            "model": "test-model",
+            "condition": "skill",
+            "success_rate": 0.90,
+            "average_duration": 1.5,
+            "average_tokens": 800,
+        },
+    ]
+
+    result = build_improvement_comparison(comparisons)
+
+    assert result[0]["success_change"] is None
+    assert result[0]["duration_improvement"] is None
+    assert result[0]["token_reduction"] is None
