@@ -2,9 +2,12 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pytest
+
 from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
+    get_tool_definitions,
 )
 
 
@@ -41,7 +44,60 @@ def test_registry():
             "search_files",
         }
 
-        print("Tool registry tests passed!")
+
+def test_read_only_profile_exposes_only_read_tools():
+    tools = get_tool_definitions("read_only")
+
+    names = {tool["name"] for tool in tools}
+
+    assert names == {
+        "list_files",
+        "read_file",
+        "search_files",
+    }
+
+
+@pytest.mark.parametrize("tool_name", ["write_file", "edit_file"])
+def test_read_only_profile_rejects_write_tools(tool_name):
+    with TemporaryDirectory() as temp:
+        workspace = Path(temp)
+
+        with pytest.raises(ValueError, match="not allowed"):
+            execute_registered_tool(
+                tool_name,
+                {},
+                workspace,
+                tool_profile="read_only",
+            )
+
+
+def test_read_only_profile_can_read_files():
+    with TemporaryDirectory() as temp:
+        workspace = Path(temp)
+        (workspace / "hello.py").write_text(
+            'print("Hello")',
+            encoding="utf-8",
+        )
+
+        content = execute_registered_tool(
+            "read_file",
+            {"path": "hello.py"},
+            workspace,
+            tool_profile="read_only",
+        )
+
+        assert 'print("Hello")' in content
+
+
+def test_unknown_tool_profile_is_rejected():
+    with TemporaryDirectory() as temp:
+        with pytest.raises(ValueError, match="Unknown tool profile"):
+            execute_registered_tool(
+                "read_file",
+                {"path": "hello.py"},
+                Path(temp),
+                tool_profile="invalid",
+            )
 
 
 if __name__ == "__main__":

@@ -40,11 +40,11 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "edit_file",
-        "description":(
-    "Replace a small, unique section of an existing file. "
-    "Use only for short targeted edits. Do not send the entire file "
-    "as old_text; use write_file for substantial or whole-file changes."
-),
+        "description": (
+            "Replace a small, unique section of an existing file. "
+            "Use only for short targeted edits. Do not send the entire file "
+            "as old_text; use write_file for substantial or whole-file changes."
+        ),
         "parameters": {
             "path": {
                 "type": "string",
@@ -77,17 +77,49 @@ TOOL_DEFINITIONS = [
 ]
 
 
+TOOL_PROFILES = {
+    "full": {
+        tool["name"] for tool in TOOL_DEFINITIONS
+    },
+    "read_only": {
+        "list_files",
+        "read_file",
+        "search_files",
+    },
+}
+
+
+def get_tool_definitions(profile: str = "full") -> list[dict]:
+    """Return tool definitions allowed by the requested profile."""
+    if profile not in TOOL_PROFILES:
+        raise ValueError(f"Unknown tool profile: {profile}")
+
+    allowed_tools = TOOL_PROFILES[profile]
+
+    return [
+        tool
+        for tool in TOOL_DEFINITIONS
+        if tool["name"] in allowed_tools
+    ]
+
+
 def execute_registered_tool(
     tool_name: str,
     arguments: dict,
     workspace,
+    tool_profile: str = "full",
 ):
-    available_tools = {
-        tool["name"] for tool in TOOL_DEFINITIONS
-    }
+    """Validate permissions and execute a registered tool."""
+    available_tools = TOOL_PROFILES.get(tool_profile)
+
+    if available_tools is None:
+        raise ValueError(f"Unknown tool profile: {tool_profile}")
 
     if tool_name not in available_tools:
-        raise ValueError(f"Unknown tool: {tool_name}")
+        raise ValueError(
+            f"Tool '{tool_name}' is not allowed in the "
+            f"'{tool_profile}' profile"
+        )
 
     if not isinstance(arguments, dict):
         raise ValueError("Tool arguments must be a dictionary")
