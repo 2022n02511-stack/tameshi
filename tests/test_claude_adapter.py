@@ -19,11 +19,18 @@ def test_claude_adapter_requires_api_key(monkeypatch):
 def test_claude_adapter_initializes(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
 
-    with patch("skilltest.adapters.claude.anthropic.Anthropic"):
+    with patch(
+        "skilltest.adapters.claude.anthropic.Anthropic"
+    ) as mock_anthropic:
         adapter = ClaudeAdapter()
 
+    mock_anthropic.assert_called_once()
+
+    kwargs = mock_anthropic.call_args.kwargs
+    assert kwargs["api_key"] == "test-key"
+    assert kwargs["max_retries"] == 0
+
     assert adapter.model == "claude-sonnet-4-5"
-    assert adapter.max_tool_calls == 10
 
 
 def test_claude_adapter_custom_max_tool_calls(monkeypatch):

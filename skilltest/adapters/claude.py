@@ -14,7 +14,7 @@ from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
 )
-
+from skilltest.adapters.retry import retry_api_call
 
 
 def classify_claude_error(error):
@@ -92,7 +92,10 @@ class ClaudeAdapter:
                 "ANTHROPIC_API_KEY environment variable is not set"
             )
 
-        self.client = anthropic.Anthropic(api_key=api_key)
+        self.client = anthropic.Anthropic(
+            api_key=api_key,
+            max_retries=0,
+        )
         self.model = model
         self.max_tool_calls = max_tool_calls
         self.tools = convert_tools_to_claude()
@@ -119,11 +122,19 @@ class ClaudeAdapter:
             tool_calls_used = 0
 
             while tool_calls_used < self.max_tool_calls:
-                response = self.client.messages.create(
-                    model=self.model,
-                    max_tokens=8192,
-                    messages=messages,
-                    tools=self.tools,
+                response = retry_api_call(
+                    lambda: self.client.messages.create(
+                        model=self.model,
+                        max_tokens=8192,
+                        messages=messages,
+                        tools=self.tools,
+                    ),
+                    should_retry=lambda error: classify_claude_error(error) in {
+                        "rate_limit",
+                        "server_error",
+                        "connection_error",
+                        "timeout",
+                    },
                 )
 
                 if response.usage:
@@ -243,10 +254,18 @@ class ClaudeAdapter:
                 ),
             })
 
-            final_response = self.client.messages.create(
-                model=self.model,
-                max_tokens=8192,
-                messages=messages,
+            final_response = retry_api_call(
+                lambda: self.client.messages.create(
+                    model=self.model,
+                    max_tokens=8192,
+                    messages=messages,
+                ),
+                should_retry=lambda error: classify_claude_error(error) in {
+                    "rate_limit",
+                    "server_error",
+                    "connection_error",
+                    "timeout",
+                },
             )
 
             if final_response.usage:
