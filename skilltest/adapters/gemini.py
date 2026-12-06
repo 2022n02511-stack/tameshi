@@ -13,6 +13,7 @@ from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
 )
+from skilltest.adapters.retry import retry_api_call
 
 
 
@@ -86,7 +87,14 @@ class GeminiAdapter:
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY is not set")
 
-        self.client = genai.Client(api_key=api_key)
+        self.client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                retry_options=types.HttpRetryOptions(
+                    attempts=1,
+                ),
+            ),
+        )
         self.model = model
         self.tools = convert_tools_to_gemini()
         self.max_tool_calls = max_tool_calls
@@ -134,15 +142,23 @@ class GeminiAdapter:
             tool_calls_used = 0
 
             while tool_calls_used < self.max_tool_calls:
-                response = self.client.models.generate_content(
-                    model=self.model,
-                    contents=contents,
-                    config=types.GenerateContentConfig(
-                        tools=self.tools,
-                        automatic_function_calling=types.AutomaticFunctionCallingConfig(
-                            disable=True
+                response = retry_api_call(
+                    lambda: self.client.models.generate_content(
+                        model=self.model,
+                        contents=contents,
+                        config=types.GenerateContentConfig(
+                            tools=self.tools,
+                            automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                                disable=True
+                            ),
                         ),
                     ),
+                    should_retry=lambda error: classify_gemini_error(error) in {
+                        "rate_limit",
+                        "server_error",
+                        "connection_error",
+                        "timeout",
+                    },
                 )
 
                 usage = response.usage_metadata
@@ -261,9 +277,17 @@ class GeminiAdapter:
                 )
             )
 
-            final_response = self.client.models.generate_content(
-                model=self.model,
-                contents=contents,
+            final_response = retry_api_call(
+                lambda: self.client.models.generate_content(
+                    model=self.model,
+                    contents=contents,
+                ),
+                should_retry=lambda error: classify_gemini_error(error) in {
+                    "rate_limit",
+                    "server_error",
+                    "connection_error",
+                    "timeout",
+                },
             )
 
             usage = final_response.usage_metadata

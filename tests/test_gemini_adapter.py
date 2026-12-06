@@ -12,6 +12,11 @@ def test_gemini_adapter_initializes(monkeypatch):
         adapter = GeminiAdapter()
 
         mock_client.assert_called_once()
+
+        kwargs = mock_client.call_args.kwargs
+        assert kwargs["api_key"] == "test-key"
+        assert kwargs["http_options"].retry_options.attempts == 1
+
         assert adapter.model is not None
 
 
