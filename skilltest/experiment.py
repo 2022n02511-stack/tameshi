@@ -421,12 +421,28 @@ def run_experiment(
     parallel: int = 1,
     runs_dir: Path | None = None,
     seed: int = 42,
+    adapter_factory=None,
+    provider_limits: dict[str, int] | None = None,
 ):
     if repetitions < 1:
         raise ValueError("Repetitions must be at least 1")
 
     if parallel < 1:
         raise ValueError("Parallel must be at least 1")
+
+
+    provider_limits = provider_limits or {}
+
+    for provider_name, limit in provider_limits.items():
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError(
+                f"Provider limit for '{provider_name}' must be a positive integer"
+            )
+
+    provider_limit = provider_limits.get(provider, parallel)
+    provider_semaphore = threading.BoundedSemaphore(
+        min(provider_limit, parallel)
+    )
 
     skill_file = Path(skill_file).resolve()
     control_file = Path(control_file).resolve()
@@ -548,6 +564,17 @@ def run_experiment(
 
             return lane_of[name]
 
+    worker_adapters = threading.local()
+
+    def get_worker_adapter():
+        if not hasattr(worker_adapters, "adapter"):
+            if adapter_factory is None:
+                worker_adapters.adapter = adapter
+            else:
+                worker_adapters.adapter = adapter_factory()
+
+        return worker_adapters.adapter    
+
     def execute_job(job):
         repetition, condition, context_file = job
         key = (repetition, condition)
@@ -558,14 +585,15 @@ def run_experiment(
             ui["started"][key] = monotonic()
             ui["lanes"][lane].append(key)
 
-        return run_task(
-            task=task,
-            adapter=adapter,
-            provider=provider,
-            runs_dir=experiment_directory / "runs",
-            condition=condition,
-            context_file=context_file,
-        )
+        with provider_semaphore:
+            return run_task(
+                task=task,
+                adapter=get_worker_adapter(),
+                provider=provider,
+                runs_dir=experiment_directory / "runs",
+                condition=condition,
+                context_file=context_file,
+            )
 
     try:
         with Live(

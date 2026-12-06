@@ -131,6 +131,13 @@ def main():
     )
 
     parser.add_argument(
+        "--provider-limit",
+        type=int,
+        default=None,
+        help="Maximum simultaneous runs for the selected provider",
+    )
+
+    parser.add_argument(
         "--skill",
         help="Path to the skill document",
     )
@@ -235,6 +242,8 @@ def main():
             parser.error("--repetitions must be at least 1")
         if args.parallel < 1:
             parser.error("--parallel must be at least 1")    
+        if args.provider_limit is not None and args.provider_limit < 1:
+            parser.error("--provider-limit must be at least 1")    
 
     # --------------------------------------------------------
     # Report-only commands
@@ -335,14 +344,19 @@ def main():
 
     adapter_class = adapters[args.provider]
 
-    adapter = adapter_class(
-        **(
-            {"model": args.model}
-            if args.model
-            else {}
-        ),
-        max_tool_calls=args.max_tool_calls,
-    )
+
+    def create_adapter():
+        return adapter_class(
+            **(
+                {"model": args.model}
+                if args.model
+                else {}
+            ),
+            max_tool_calls=args.max_tool_calls,
+        )
+
+
+    adapter = create_adapter()
 
     # List available models.
     if args.list_models:
@@ -390,6 +404,12 @@ def main():
             repetitions=args.repetitions,
             parallel=args.parallel,
             runs_dir=args.runs_dir,
+            adapter_factory=create_adapter,
+            provider_limits=(
+                {args.provider: args.provider_limit}
+                if args.provider_limit is not None
+                else None
+            ),
         )
 
         return

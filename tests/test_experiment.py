@@ -11,7 +11,8 @@ from skilltest.experiment import (
     run_experiment,
     summarize_results,
 )
-
+import threading
+import time
 
 def make_result(
     condition,
@@ -250,3 +251,63 @@ def test_run_experiment_rejects_missing_skill_file(tmp_path):
             control_file=control_file,
             runs_dir=tmp_path / "runs",
         )
+
+
+def test_run_experiment_respects_provider_concurrency_limit(
+    tmp_path,
+    monkeypatch,
+):
+    skill_file = tmp_path / "SKILL.md"
+    control_file = tmp_path / "reference.md"
+
+    skill_file.write_text("# Skill")
+    control_file.write_text("# Control")
+
+    lock = threading.Lock()
+    active = 0
+    max_active = 0
+    completed = 0
+
+    def fake_run_task(**kwargs):
+        nonlocal active, max_active, completed
+
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+
+        try:
+            time.sleep(0.05)
+
+            with lock:
+                completed += 1
+                run_id = f"run-{completed}"
+
+            return make_result(
+                condition=kwargs["condition"],
+                run_id=run_id,
+            )
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(
+        "skilltest.experiment.run_task",
+        fake_run_task,
+    )
+
+    record = run_experiment(
+        task=SimpleNamespace(id="hello_world"),
+        adapter=SimpleNamespace(model="mock-model"),
+        provider="mock",
+        skill_file=skill_file,
+        control_file=control_file,
+        repetitions=5,
+        parallel=10,
+        provider_limits={"mock": 2},
+        runs_dir=tmp_path / "runs",
+        seed=42,
+    )
+
+    assert completed == 15
+    assert len(record["runs"]) == 15
+    assert max_active == 2
