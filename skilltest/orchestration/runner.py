@@ -121,6 +121,7 @@ def run_agents(
         if on_update is not None:
             on_update(result)
 
+    notify()
     
     def execute_agent(execution: AgentExecution):
         semaphore = provider_semaphores.get(

@@ -8,6 +8,7 @@ import pytest
 from skilltest.task_loader import BenchmarkTask
 from skilltest.orchestration.models import AgentConfig
 from skilltest.orchestration import runner as orchestration_runner
+from skilltest.orchestration.dashboard import AgentDashboard
 
 
 def make_task(task_id="hello_world"):
@@ -240,3 +241,95 @@ def test_run_agents_rejects_unsupported_provider():
             [AgentConfig("unknown", "model-a", make_task())],
             mode="same_task",
         )
+
+def test_run_agents_sends_live_status_updates(monkeypatch, tmp_path):
+    install_fake_adapters(monkeypatch)
+
+    statuses = []
+    lock = threading.Lock()
+
+    def track_update(result):
+        with lock:
+            statuses.append(
+                [agent.status for agent in result.agents]
+            )
+
+    def fake_run_task(task, adapter, provider, runs_dir):
+        time.sleep(0.05)
+        return {"success": True}
+
+    monkeypatch.setattr(
+        orchestration_runner,
+        "run_task",
+        fake_run_task,
+    )
+
+    task = make_task()
+
+    configs = [
+        AgentConfig("openai", "model-a", task),
+        AgentConfig("claude", "model-b", task),
+    ]
+
+    result = orchestration_runner.run_agents(
+        configs,
+        mode="same_task",
+        parallel=2,
+        runs_dir=tmp_path,
+        on_update=track_update,
+    )
+
+    assert statuses[0] == ["queued", "queued"]
+
+    assert any("running" in state for state in statuses)
+
+    assert statuses[-1] == ["completed", "completed"]
+
+    assert all(
+        agent.status == "completed"
+        for agent in result.agents
+    )
+
+def test_agents_execute_concurrently(monkeypatch, tmp_path):
+    install_fake_adapters(monkeypatch)
+
+    lock = threading.Lock()
+    active = 0
+    maximum_active = 0
+
+    def fake_run_task(task, adapter, provider, runs_dir):
+        nonlocal active, maximum_active
+
+        with lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+
+        time.sleep(0.15)
+
+        with lock:
+            active -= 1
+
+        return {"success": True}
+
+    monkeypatch.setattr(
+        orchestration_runner,
+        "run_task",
+        fake_run_task,
+    )
+
+    task = make_task()
+
+    configs = [
+        AgentConfig("openai", f"model-{i}", task)
+        for i in range(3)
+    ]
+
+    result = orchestration_runner.run_agents(
+        configs,
+        mode="same_task",
+        parallel=3,
+        runs_dir=tmp_path,
+    )
+
+    assert maximum_active >= 2
+    assert all(agent.status == "completed" for agent in result.agents)    
