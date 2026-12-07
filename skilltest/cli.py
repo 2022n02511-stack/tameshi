@@ -25,6 +25,8 @@ from skilltest.artifact_report import (
     display_run_artifacts,
 )
 from importlib.metadata import PackageNotFoundError, version
+from skilltest.report_manager import discover_reports
+from rich.console import Console
 
 def non_negative_int(value):
     try:
@@ -166,7 +168,104 @@ def main():
         help="Display complete prompts, responses, and tool arguments",
     )
 
+    subparsers = parser.add_subparsers(dest="command")
+
+    reports_parser = subparsers.add_parser(
+        "reports",
+        help="Discover and manage saved reports",
+    )
+    reports_subparsers = reports_parser.add_subparsers(
+        dest="reports_command",
+        required=True,
+    )
+
+    reports_list_parser = reports_subparsers.add_parser(
+        "list",
+        help="List saved reports",
+    )
+    reports_list_parser.add_argument(
+        "--runs-dir",
+        default=str(get_default_runs_dir()),
+        help="Directory containing saved runs and reports",
+    )
+
+    reports_list_parser.add_argument(
+        "--type",
+        dest="report_type",
+        choices=[
+            "benchmark_run",
+            "benchmark_experiment",
+            "analysis",
+            "orchestration",
+        ],
+        help="Only show reports of this type",
+    )
+
     args = parser.parse_args()
+
+    if args.command == "reports":
+        if args.reports_command == "list":
+            reports = discover_reports(args.runs_dir)
+
+            if args.report_type:
+                reports = [
+                    report for report in reports
+                    if report["type"] == args.report_type
+                ]
+
+            console = Console()
+
+            if not reports:
+                console.print("[yellow]No reports found.[/]")
+                return
+
+            console.print(
+                f"[bold bright_white]{'TYPE':<22}[/] "
+                f"[bold bright_white]{'STATUS':<12}[/] "
+                f"[bold bright_white]{'ID':<34}[/] "
+                f"[bold bright_white]{'DATE':<25}[/]"
+            )
+            console.print("[dim]" + "-" * 95 + "[/]")
+
+            type_colors = {
+                "benchmark_run": "cyan",
+                "benchmark_experiment": "blue",
+                "analysis": "magenta",
+                "orchestration": "bright_cyan",
+            }
+
+            status_colors = {
+                "completed": "green",
+                "failed": "red",
+                "running": "yellow",
+                "queued": "dim",
+            }
+
+            for report in reports:
+                timestamp = report.get("timestamp") or "-"
+
+                if isinstance(timestamp, (int, float)):
+                    from datetime import datetime
+                    timestamp = datetime.fromtimestamp(
+                        timestamp
+                    ).astimezone().isoformat(timespec="seconds")
+
+                report_type = str(report["type"])
+                status = str(report["status"] or "-")
+                report_id = str(report["id"] or "-")
+
+                type_color = type_colors.get(report_type, "white")
+                status_color = status_colors.get(status, "white")
+
+                console.print(
+                    f"[{type_color}]{report_type:<22}[/] "
+                    f"[{status_color}]{status:<12}[/] "
+                    f"[bold]{report_id:<34}[/] "
+                    f"[dim]{str(timestamp):<25}[/]"
+                )
+
+            console.print(f"\n[bold green]{len(reports)}[/] report(s) found.\n")
+            return
 
     if args.export and not args.archive:
         parser.error("--export requires --archive")
