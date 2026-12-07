@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
-
+from datetime import datetime, timezone
 from skilltest.adapters.base import AgentTask
 from skilltest.orchestration.analysis_manifest import AnalysisManifest
 from skilltest.orchestration.analysis_workspace import (
@@ -188,19 +188,32 @@ def run_analysis_agents(
 
         return execution
 
+    started_at = datetime.now(timezone.utc).isoformat()
+    run_started = monotonic()
     with ThreadPoolExecutor(max_workers=parallel) as executor:
         futures = [
             executor.submit(execute_agent, spec)
             for spec in manifest.agents
         ]
 
+
+
         for future in as_completed(futures):
             future.result()
+
+    total_duration_seconds = monotonic() - run_started
+        
 
     summary_error = None
 
     try:
-        save_run_summary(run_id, results_dir, executions)
+        save_run_summary(
+            run_id,
+            results_dir,
+            executions,
+            started_at=started_at,
+            total_duration_seconds=total_duration_seconds,
+        )
     except Exception as error:
         summary_error = str(error)
 
@@ -232,24 +245,78 @@ def save_agent_result(results_dir, execution):
     )
 
 
-def save_run_summary(run_id, results_dir, executions):
+def save_run_summary(
+    run_id,
+    results_dir,
+    executions,
+    *,
+    started_at=None,
+    total_duration_seconds=None,
+):
+    total_agents = len(executions)
+
+    completed = sum(
+        agent.status == "completed"
+        for agent in executions
+    )
+    failed = sum(
+        agent.status == "failed"
+        for agent in executions
+    )
+
+    input_tokens = sum(
+        agent.input_tokens or 0
+        for agent in executions
+    )
+    output_tokens = sum(
+        agent.output_tokens or 0
+        for agent in executions
+    )
+    total_tokens = sum(
+        agent.total_tokens or 0
+        for agent in executions
+    )
+
+    success_rate = (
+        completed / total_agents * 100
+        if total_agents else 0
+    )
+
+    status = (
+        "completed" if failed == 0
+        else "partial" if completed > 0
+        else "failed"
+    )
+
     summary = {
+        "schema_version": 1,
+        "report_type": "analysis",
         "run_id": run_id,
-        "total_agents": len(executions),
-        "completed": sum(
-            agent.status == "completed"
-            for agent in executions
-        ),
-        "failed": sum(
-            agent.status == "failed"
-            for agent in executions
-        ),
+        "status": status,
+        "started_at": started_at,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "total_agents": total_agents,
+        "completed": completed,
+        "failed": failed,
+        "success_rate": success_rate,
+        "total_duration_seconds": total_duration_seconds,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
         "agents": [
             {
                 "agent_id": agent.agent_id,
                 "provider": agent.provider,
                 "model": agent.model,
                 "status": agent.status,
+                "duration_seconds": agent.duration_seconds,
+                "input_tokens": agent.input_tokens,
+                "output_tokens": agent.output_tokens,
+                "total_tokens": agent.total_tokens,
+                "error": agent.error,
+                "result_file": str(
+                    results_dir / agent.agent_id / "result.json"
+                ),
             }
             for agent in executions
         ],
