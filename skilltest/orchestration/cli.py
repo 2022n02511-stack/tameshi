@@ -29,6 +29,9 @@ from skilltest.orchestration.report_export import (
     export_orchestration_txt,
     export_orchestration_csv,
 )
+from skilltest.orchestration.analysis_report_dashboard import (
+    display_analysis_report,
+)
 
 def initialize_agents_config(output_path="agents.json", force=False):
     output_path = Path(output_path).expanduser()
@@ -404,36 +407,23 @@ def main():
         except Exception as error:
             parser.error(str(error))
 
-        completed = sum(
-            agent.status == "completed"
-            for agent in result.agents
-        )
+        summary_path = result.results_dir / "summary.json"
 
-        failed = sum(
-            agent.status == "failed"
-            for agent in result.agents
-        )
+        if summary_path.is_file():
+            with summary_path.open(encoding="utf-8") as file:
+                summary = json.load(file)
 
-        print(
-            f"\nAnalysis complete: {completed} completed, "
-            f"{failed} failed."
-        )
-        print(f"Results directory: {result.results_dir}")
+            display_analysis_report(summary)
+        else:
+            print("\nAnalysis finished, but no summary report was found.")
+
+        print(f"\nResults directory: {result.results_dir}")
 
         if result.summary_error:
             print(
                 f"Warning: Failed to save run summary: "
                 f"{result.summary_error}"
             )
-
-        for agent in result.agents:
-            print(f"\n[{agent.agent_id}] {agent.status}")
-
-            if agent.error:
-                print(f"Error: {agent.error}")
-
-            if agent.response:
-                print(agent.response)
 
         return 1 if failed or result.summary_error else 0
 
