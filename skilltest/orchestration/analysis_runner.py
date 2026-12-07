@@ -283,7 +283,8 @@ def save_run_summary(
     )
 
     status = (
-        "completed" if failed == 0
+        "failed" if total_agents == 0
+        else "completed" if completed == total_agents
         else "partial" if completed > 0
         else "failed"
     )

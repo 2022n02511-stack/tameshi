@@ -13,6 +13,7 @@ from skilltest.orchestration.runner import ADAPTERS
 import threading
 import time
 import skilltest.orchestration.analysis_runner as analysis_runner
+from pathlib import Path
 
 def make_manifest(tmp_path):
     project = tmp_path / "project"
@@ -104,6 +105,31 @@ def test_run_analysis_agent_success(monkeypatch, tmp_path):
     assert saved_result["response"] == "No issues found."
     assert saved_summary["completed"] == 1
     assert saved_summary["failed"] == 0
+    assert saved_summary["schema_version"] == 1
+    assert saved_summary["report_type"] == "analysis"
+    assert saved_summary["status"] == "completed"
+    assert saved_summary["run_id"] == result.run_id
+
+    assert saved_summary["total_agents"] == 1
+    assert saved_summary["success_rate"] == 100
+    assert saved_summary["started_at"] is not None
+    assert saved_summary["generated_at"] is not None
+    assert saved_summary["total_duration_seconds"] >= 0
+
+    assert saved_summary["input_tokens"] == 100
+    assert saved_summary["output_tokens"] == 50
+    assert saved_summary["total_tokens"] == 150
+
+    saved_agent = saved_summary["agents"][0]
+
+    assert saved_agent["agent_id"] == "reviewer"
+    assert saved_agent["status"] == "completed"
+    assert saved_agent["duration_seconds"] == 1.5
+    assert saved_agent["input_tokens"] == 100
+    assert saved_agent["output_tokens"] == 50
+    assert saved_agent["total_tokens"] == 150
+    assert saved_agent["error"] is None
+    assert Path(saved_agent["result_file"]).is_file()
 
 
 def test_run_analysis_agent_failure(monkeypatch, tmp_path):
@@ -144,6 +170,9 @@ def test_run_analysis_agent_failure(monkeypatch, tmp_path):
 
     assert summary["completed"] == 0
     assert summary["failed"] == 1
+    assert summary["status"] == "failed"
+    assert summary["success_rate"] == 0
+    assert summary["agents"][0]["error"] == "Provider error"
 
 
 def test_run_analysis_rejects_invalid_max_tool_calls(tmp_path):

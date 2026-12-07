@@ -29,6 +29,12 @@ from skilltest.orchestration.report_export import (
     export_orchestration_txt,
     export_orchestration_csv,
 )
+from skilltest.orchestration.analysis_report_export import (
+    export_analysis_json,
+    export_analysis_html,
+    export_analysis_txt,
+    export_analysis_csv,
+)
 from skilltest.orchestration.analysis_report_dashboard import (
     display_analysis_report,
 )
@@ -338,15 +344,35 @@ def main():
         return 0
 
     if args.mode == "export":
-        exporters = {
-            "json": export_orchestration_json,
-            "html": export_orchestration_html,
-            "txt": export_orchestration_txt,
-            "csv": export_orchestration_csv,
-        }
-
         try:
-            output = exporters[args.format](
+            with Path(args.report).expanduser().open(
+                "r", encoding="utf-8"
+            ) as file:
+                report_data = json.load(file)
+
+            report_type = report_data.get("report_type")
+
+            exporters = {
+                "orchestration": {
+                    "json": export_orchestration_json,
+                    "html": export_orchestration_html,
+                    "txt": export_orchestration_txt,
+                    "csv": export_orchestration_csv,
+                },
+                "analysis": {
+                    "json": export_analysis_json,
+                    "html": export_analysis_html,
+                    "txt": export_analysis_txt,
+                    "csv": export_analysis_csv,
+                },
+            }
+
+            if report_type not in exporters:
+                raise ValueError(
+                    f"Unsupported report type: {report_type!r}"
+                )
+
+            output = exporters[report_type][args.format](
                 args.report,
                 output_path=args.output,
             )
@@ -355,7 +381,7 @@ def main():
 
         except Exception as error:
             parser.error(
-                f"Could not export orchestration report: "
+                f"Could not export report: "
                 f"{type(error).__name__}: {error}"
             )
 
@@ -407,6 +433,20 @@ def main():
         except Exception as error:
             parser.error(str(error))
 
+        failed = sum(
+            agent.status == "failed"
+            for agent in result.agents
+        )
+
+        completed = sum(
+            agent.status == "completed"
+            for agent in result.agents
+        )
+
+        print(
+            f"\nAnalysis complete: {completed} completed, {failed} failed."
+        )
+
         summary_path = result.results_dir / "summary.json"
 
         if summary_path.is_file():
@@ -416,6 +456,15 @@ def main():
             display_analysis_report(summary)
         else:
             print("\nAnalysis finished, but no summary report was found.")
+
+            for agent in result.agents:
+                print(f"\n[{agent.agent_id}] {agent.status}")
+
+                if agent.response:
+                    print(agent.response)
+
+                if agent.error:
+                    print(f"Error: {agent.error}")
 
         print(f"\nResults directory: {result.results_dir}")
 

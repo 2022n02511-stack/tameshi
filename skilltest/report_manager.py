@@ -63,6 +63,7 @@ def discover_reports(runs_dir):
             ),
         })
 
+   
     # Analysis reports.
     analysis_dir = runs_dir / "analysis"
     if analysis_dir.is_dir():
@@ -71,21 +72,34 @@ def discover_reports(runs_dir):
             if not summary:
                 continue
 
+            total = summary.get("total_agents", 0)
+            completed = summary.get("completed", 0)
+            failed = summary.get("failed", 0)
+
+            status = summary.get("status")
+            if status not in {"completed", "partial", "failed"}:
+                if total > 0 and completed == total and failed == 0:
+                    status = "completed"
+                elif completed > 0 and failed > 0:
+                    status = "partial"
+                else:
+                    status = "failed"
+
             reports.append({
                 "type": "analysis",
                 "id": summary.get("run_id", summary_path.parent.name),
-                "timestamp": summary_path.stat().st_mtime,
+                "timestamp": (
+                    summary.get("generated_at")
+                    or summary.get("started_at")
+                    or summary_path.stat().st_mtime
+                ),
                 "provider": None,
                 "model": None,
                 "task": None,
-                "status": (
-                    "completed"
-                    if summary.get("failed", 0) == 0
-                    and summary.get("completed", 0) == summary.get("total_agents", 0)
-                    else "failed"
-                ),
+                "status": status,
                 "path": str(summary_path),
             })
+
 
     # Orchestration reports. Ignore report.export.* files.
     orchestration_dir = runs_dir / "orchestration"
