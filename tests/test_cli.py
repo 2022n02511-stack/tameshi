@@ -113,3 +113,87 @@ def test_cli_help_mentions_all_providers(capsys, monkeypatch):
 
     for provider in ["groq", "gemini", "openai", "claude", "mistral"]:
         assert provider in output
+
+def test_reports_show_benchmark_run(monkeypatch):
+    report = {
+        "id": "run-123",
+        "type": "benchmark_run",
+    }
+    monkeypatch.setattr(cli, "discover_reports", lambda _: [report])
+    display = MagicMock()
+    monkeypatch.setattr(cli, "display_run_artifacts", display)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "run-123", "--runs-dir", "/tmp/runs"],
+    )
+
+    cli.main()
+
+    display.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        run_id="run-123",
+        full=False,
+    )
+
+
+def test_reports_show_benchmark_experiment(monkeypatch):
+    report = {
+        "id": "experiment-123",
+        "type": "benchmark_experiment",
+    }
+    monkeypatch.setattr(cli, "discover_reports", lambda _: [report])
+    display = MagicMock()
+    monkeypatch.setattr(cli, "display_experiment_artifacts", display)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "show", "experiment-123",
+            "--runs-dir", "/tmp/runs", "--full",
+        ],
+    )
+
+    cli.main()
+
+    display.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        experiment_id="experiment-123",
+        full=True,
+    )
+
+
+def test_reports_show_unknown_id(monkeypatch):
+    monkeypatch.setattr(cli, "discover_reports", lambda _: [])
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "missing"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+
+
+def test_reports_show_ambiguous_id_requires_type(monkeypatch):
+    reports = [
+        {"id": "duplicate", "type": "benchmark_run"},
+        {"id": "duplicate", "type": "benchmark_experiment"},
+    ]
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "duplicate"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2

@@ -162,8 +162,7 @@ def test_export_analysis_html(analysis_report):
     assert "reviewer/result.json" in html
     assert "Request failed" in html
     assert "Download JSON" in html
-    assert "JSON.stringify(data.original_analysis_report" in html
-
+    assert 'JSON.stringify(data, null, 2)' in html
 
 def test_export_analysis_html_custom_path(analysis_report, tmp_path):
     path, _ = analysis_report

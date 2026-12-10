@@ -27,6 +27,7 @@ from skilltest.artifact_report import (
 from importlib.metadata import PackageNotFoundError, version
 from skilltest.report_manager import discover_reports
 from rich.console import Console
+from skilltest.comparison_report import export_comparison_csv
 
 def non_negative_int(value):
     try:
@@ -201,6 +202,68 @@ def main():
         help="Only show reports of this type",
     )
 
+    show_parser = reports_subparsers.add_parser(
+        "show",
+        help="Show a report",
+    )
+    show_parser.add_argument(
+        "report_id",
+        help="Report ID",
+    )
+    show_parser.add_argument(
+        "--runs-dir",
+        default=str(get_default_runs_dir()),
+        help="Directory containing Tameshi runs",
+    )
+    show_parser.add_argument(
+        "--type",
+        dest="report_type",
+        choices=["benchmark_run", "benchmark_experiment"],
+        help="Report type (required if the ID is ambiguous)",
+    )
+    show_parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Show full artifact details",
+    )
+
+    export_parser = reports_subparsers.add_parser(
+        "export",
+        help="Export a saved report",
+    )
+    export_parser.add_argument(
+        "report_id",
+        nargs="?",
+        help="Report ID (required for individual reports)",
+    )
+    export_parser.add_argument(
+        "--type",
+        dest="report_type",
+        required=True,
+        choices=[
+            "benchmark_run",
+            "benchmark_experiment",
+            "archive",
+            "comparison",
+        ],
+        help="Type of report to export",
+    )
+    export_parser.add_argument(
+        "--format",
+        required=True,
+        choices=["json", "html", "txt", "csv"],
+        help="Export format",
+    )
+    export_parser.add_argument(
+        "--runs-dir",
+        default=str(get_default_runs_dir()),
+        help="Directory containing Tameshi runs",
+    )
+    export_parser.add_argument(
+        "--output",
+        help="Optional output file path",
+    )
+
     args = parser.parse_args()
 
     if args.command == "reports":
@@ -266,6 +329,92 @@ def main():
 
             console.print(f"\n[bold green]{len(reports)}[/] report(s) found.\n")
             return
+
+        if args.reports_command == "show":
+            reports = discover_reports(args.runs_dir)
+            matches = [
+                report for report in reports
+                if report["id"] == args.report_id
+                and report["type"] in {
+                    "benchmark_run",
+                    "benchmark_experiment",
+                }
+            ]
+
+            if args.report_type:
+                matches = [
+                    report for report in matches
+                    if report["type"] == args.report_type
+                ]
+
+            if not matches:
+                parser.error(f"No benchmark report found with ID: {args.report_id}")
+
+            if len(matches) > 1:
+                parser.error(
+                    "Report ID is ambiguous; specify --type "
+                    "(benchmark_run or benchmark_experiment)"
+                )
+
+            report = matches[0]
+
+            try:
+                if report["type"] == "benchmark_experiment":
+                    display_experiment_artifacts(
+                        runs_dir=args.runs_dir,
+                        experiment_id=args.report_id,
+                        full=args.full,
+                    )
+                else:
+                    display_run_artifacts(
+                        runs_dir=args.runs_dir,
+                        run_id=args.report_id,
+                        full=args.full,
+                    )
+            except ValueError as exc:
+                parser.error(str(exc))
+
+            return
+
+        if args.reports_command == "export":
+            if args.report_type in {"archive", "comparison"}:
+                if args.report_id:
+                    parser.error(
+                        f"--type {args.report_type} does not accept a report ID"
+                    )
+
+                if args.report_type == "comparison":
+                    if args.format != "csv":
+                        parser.error(
+                            "Comparison exports currently support CSV only"
+                        )
+
+                    output_path = export_comparison_csv(
+                        runs_dir=args.runs_dir,
+                        output_path=args.output,
+                    )
+                else:
+                    exporters = {
+                        "json": export_json_report,
+                        "html": export_html_report,
+                        "txt": export_txt_report,
+                        "csv": export_csv_report,
+                    }
+
+                    output_path = exporters[args.format](
+                        runs_dir=args.runs_dir,
+                        output_path=args.output,
+                    )
+
+                print(
+                    f"{args.report_type.title()} report exported to: "
+                    f"{output_path}"
+                )
+                return
+
+            parser.error(
+                "Individual benchmark report exports are not implemented yet"
+            )
 
     if args.export and not args.archive:
         parser.error("--export requires --archive")
