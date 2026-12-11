@@ -319,3 +319,116 @@ def test_reports_export_individual_requires_id(monkeypatch):
         cli.main()
 
     assert exc.value.code == 2    
+
+def test_cli_resolves_builtin_experiment_resources(
+    monkeypatch,
+    tmp_path,
+):
+    adapter = MagicMock()
+    adapter.model = "mock-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=adapter),
+    )
+    monkeypatch.setattr(
+        cli,
+        "load_task",
+        lambda _: MagicMock(id="hello_world"),
+    )
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+
+    run_experiment = MagicMock()
+    monkeypatch.setattr(cli, "run_experiment", run_experiment)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--experiment",
+            "--skill", "python",
+            "--control", "python",
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    cli.main()
+
+    kwargs = run_experiment.call_args.kwargs
+
+    assert kwargs["skill_file"] == cli.resolve_skill_path("python")
+    assert kwargs["control_file"] == cli.resolve_control_path("python")
+
+
+def test_cli_accepts_custom_experiment_resource_paths(
+    monkeypatch,
+    tmp_path,
+):
+    skill_file = tmp_path / "custom-skill.md"
+    control_file = tmp_path / "custom-control.md"
+    skill_file.write_text("# Custom skill", encoding="utf-8")
+    control_file.write_text("# Custom control", encoding="utf-8")
+
+    adapter = MagicMock()
+    adapter.model = "mock-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=adapter),
+    )
+    monkeypatch.setattr(
+        cli,
+        "load_task",
+        lambda _: MagicMock(id="hello_world"),
+    )
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+
+    run_experiment = MagicMock()
+    monkeypatch.setattr(cli, "run_experiment", run_experiment)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--experiment",
+            "--skill", str(skill_file),
+            "--control", str(control_file),
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    cli.main()
+
+    kwargs = run_experiment.call_args.kwargs
+
+    assert kwargs["skill_file"] == skill_file.resolve()
+    assert kwargs["control_file"] == control_file.resolve()
+
+
+def test_cli_rejects_unknown_experiment_skill(monkeypatch):
+    adapter_class = MagicMock()
+    monkeypatch.setattr(cli, "GroqAdapter", adapter_class)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--experiment",
+            "--skill", "missing-skill",
+            "--control", "python",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    adapter_class.assert_not_called()

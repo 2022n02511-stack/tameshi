@@ -1,4 +1,3 @@
-
 import os
 import sys
 from pathlib import Path
@@ -38,3 +37,64 @@ def get_default_runs_dir() -> Path:
         )
 
     return base / "tameshi" / "runs"
+
+
+def _resolve_resource_file(
+    value: str | Path,
+    resource_type: str,
+    filename: str,
+) -> Path:
+    """Resolve a bundled resource name or a custom filesystem path."""
+    path = Path(value).expanduser()
+
+    if path.is_file():
+        return path.resolve()
+
+    bundled_path = get_resource_path(
+        resource_type,
+        str(value),
+        filename,
+    )
+
+    if bundled_path.is_file():
+        return bundled_path.resolve()
+
+    raise FileNotFoundError(
+        f"{resource_type[:-1].capitalize()} not found: {value}"
+    )
+
+
+def resolve_skill_path(value: str | Path) -> Path:
+    """Resolve a built-in skill name or custom skill file."""
+    return _resolve_resource_file(
+        value,
+        "skills",
+        "SKILL.md",
+    )
+
+
+def resolve_control_path(value: str | Path) -> Path:
+    """Resolve a built-in control name or custom control file."""
+    path = Path(value).expanduser()
+
+    if path.is_file():
+        return path.resolve()
+
+    bundled_directory = get_resource_path(
+        "controls",
+        str(value),
+        "reference.md",
+    )
+
+    if bundled_directory.is_file():
+        return bundled_directory.resolve()
+
+    bundled_file = get_resource_path(
+        "controls",
+        f"{value}.md",
+    )
+
+    if bundled_file.is_file():
+        return bundled_file.resolve()
+
+    raise FileNotFoundError(f"Control not found: {value}")

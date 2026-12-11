@@ -10,7 +10,12 @@ from skilltest.adapters.gemini import GeminiAdapter
 from skilltest.adapters.openai import OpenAIAdapter
 from skilltest.adapters.claude import ClaudeAdapter
 from skilltest.adapters.mistral import MistralAdapter
-from skilltest.paths import get_default_task_dir, get_default_runs_dir
+from skilltest.paths import (
+    get_default_task_dir,
+    get_default_runs_dir,
+    resolve_skill_path,
+    resolve_control_path,
+)
 from skilltest.usage_report import display_usage_report
 from skilltest.archive_report import display_archive_report
 from skilltest.export_report import (
@@ -144,12 +149,12 @@ def main():
 
     parser.add_argument(
         "--skill",
-        help="Path to the skill document",
+        help="Built-in skill name (e.g. python) or path to a skill document",
     )
 
     parser.add_argument(
         "--control",
-        help="Path to the control document",
+        help="Built-in control name (e.g. python) or path to a control document",
     )
 
     parser.add_argument(
@@ -510,12 +515,18 @@ def main():
         if not args.control:
             parser.error("--control is required with --experiment")
 
+        try:
+            args.skill = resolve_skill_path(args.skill)
+            args.control = resolve_control_path(args.control)
+        except FileNotFoundError as exc:
+            parser.error(str(exc))
+
         if args.repetitions < 1:
             parser.error("--repetitions must be at least 1")
         if args.parallel < 1:
-            parser.error("--parallel must be at least 1")    
+            parser.error("--parallel must be at least 1")
         if args.provider_limit is not None and args.provider_limit < 1:
-            parser.error("--provider-limit must be at least 1")    
+            parser.error("--provider-limit must be at least 1")
 
     # --------------------------------------------------------
     # Report-only commands
