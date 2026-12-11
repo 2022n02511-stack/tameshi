@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-
+from datetime import datetime
 from skilltest.paths import get_default_runs_dir, get_resource_path
 from skilltest.task_loader import load_task
 from skilltest.comparison_report import (
@@ -38,6 +38,8 @@ from skilltest.orchestration.analysis_report_export import (
 from skilltest.orchestration.analysis_report_dashboard import (
     display_analysis_report,
 )
+from skilltest.report_manager import discover_reports
+
 
 def initialize_agents_config(output_path="agents.json", force=False):
     output_path = Path(output_path).expanduser()
@@ -181,6 +183,63 @@ def build_parser():
         type=Path,
         help="Optional output file path",
     )
+
+
+    reports = subparsers.add_parser(
+        "reports",
+        help="Discover, view, and export saved agent reports.",
+    )
+
+    report_commands = reports.add_subparsers(
+        dest="reports_command",
+        required=True,
+    )
+
+    reports_list = report_commands.add_parser(
+        "list",
+        help="List saved analysis and orchestration reports.",
+    )
+    reports_list.add_argument(
+        "--type",
+        dest="report_type",
+        choices=["analysis", "orchestration"],
+    )
+
+    reports_show = report_commands.add_parser(
+        "show",
+        help="Display a saved report.",
+    )
+    reports_show.add_argument("report_id", help="Report ID or 'latest'.")
+    reports_show.add_argument(
+        "--type",
+        dest="report_type",
+        choices=["analysis", "orchestration"],
+    )
+
+    reports_export = report_commands.add_parser(
+        "export",
+        help="Export a saved report.",
+    )
+    reports_export.add_argument("report_id", help="Report ID or 'latest'.")
+    reports_export.add_argument(
+        "--type",
+        dest="report_type",
+        choices=["analysis", "orchestration"],
+    )
+    reports_export.add_argument(
+        "--format",
+        required=True,
+        choices=["json", "html", "txt", "csv"],
+    )
+    reports_export.add_argument("--output", type=Path)
+
+    for command in (reports_list, reports_show, reports_export):
+        command.add_argument(
+            "--runs-dir",
+            type=Path,
+            default=None,
+        )
+
 
     init = subparsers.add_parser(
         "init",
@@ -326,6 +385,29 @@ def build_parser():
     return parser
 
 
+def format_report_timestamp(value):
+    if value is None:
+        return "-"
+
+    try:
+        if isinstance(value, (int, float)):
+            timestamp = datetime.fromtimestamp(value).astimezone()
+        else:
+            try:
+                timestamp = datetime.fromtimestamp(
+                    float(value)
+                ).astimezone()
+            except (ValueError, TypeError):
+                timestamp = datetime.fromisoformat(
+                    str(value).replace("Z", "+00:00")
+                ).astimezone()
+
+        return timestamp.strftime("%Y-%m-%d %H:%M:%S %Z")
+
+    except (ValueError, TypeError, OSError, OverflowError):
+        return str(value)
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -342,6 +424,124 @@ def main():
         print(f"Created agent configuration: {output_path}")
         print("Edit the provider, model, task, and files before running it.")
         return 0
+
+
+    if args.mode == "reports":
+        runs_dir = (
+            Path(args.runs_dir).expanduser()
+            if args.runs_dir
+            else get_default_runs_dir()
+        )
+
+        reports = [
+            report
+            for report in discover_reports(runs_dir)
+            if report.get("type") in {"analysis", "orchestration"}
+        ]
+
+        if args.reports_command == "list":
+            if args.report_type:
+                reports = [
+                    report for report in reports
+                    if report["type"] == args.report_type
+                ]
+
+            if not reports:
+                print("No agent reports found.")
+                return 0
+
+            print(
+                f"{'TYPE':<18} {'STATUS':<12} "
+                f"{'ID':<34} DATE"
+            )
+            print("-" * 95)
+
+            for report in reports:
+                print(
+                    f"{report['type']:<18} "
+                    f"{str(report.get('status') or '-'):<12} "
+                    f"{str(report.get('id') or '-'):<34} "
+                    f"{format_report_timestamp(report.get('timestamp'))}"
+                )
+
+            print(f"\n{len(reports)} report(s) found.")
+            return 0
+
+        selected_reports = reports
+
+        if args.report_type:
+            selected_reports = [
+                report for report in selected_reports
+                if report["type"] == args.report_type
+            ]
+
+        if args.report_id == "latest":
+            matches = selected_reports[:1]
+        else:
+            matches = [
+                report for report in selected_reports
+                if report["id"] == args.report_id
+            ]
+
+        if not matches:
+            parser.error(
+                f"No agent report found with ID: {args.report_id}"
+            )
+
+        if len(matches) > 1:
+            parser.error(
+                "Report ID is ambiguous; specify "
+                "--type analysis or orchestration."
+            )
+
+        report = matches[0]
+        report_path = Path(report["path"])
+
+        if args.reports_command == "show":
+            try:
+                with report_path.open(
+                    "r", encoding="utf-8"
+                ) as file:
+                    report_data = json.load(file)
+
+                if report["type"] == "analysis":
+                    display_analysis_report(report_data)
+                else:
+                    display_orchestration_report(report_data)
+
+            except Exception as error:
+                parser.error(str(error))
+
+            return 0
+
+        if args.reports_command == "export":
+            exporters = {
+                "analysis": {
+                    "json": export_analysis_json,
+                    "html": export_analysis_html,
+                    "txt": export_analysis_txt,
+                    "csv": export_analysis_csv,
+                },
+                "orchestration": {
+                    "json": export_orchestration_json,
+                    "html": export_orchestration_html,
+                    "txt": export_orchestration_txt,
+                    "csv": export_orchestration_csv,
+                },
+            }
+
+            try:
+                output = exporters[report["type"]][args.format](
+                    report_path,
+                    output_path=args.output,
+                )
+            except Exception as error:
+                parser.error(str(error))
+
+            print(f"Report exported: {output}")
+            return 0
+
+
 
     if args.mode == "export":
         try:

@@ -2,18 +2,22 @@
 
 **A benchmark and evaluation framework for AI agents.**
 
-Tameshi runs AI agents against repeatable coding tasks, evaluates their work using automated tests, and records execution artifacts and usage metrics. It supports multiple model providers and lets you compare baseline, skill-assisted, and control-assisted agent runs.
+Tameshi is a Python framework for benchmarking, evaluating, and orchestrating AI agents. It runs agents against repeatable coding tasks, evaluates their work using automated tests, and records execution artifacts and usage metrics.
+
+It supports multiple model providers and provides tools for comparing agent performance, evaluating skills and controls, running multiple agents concurrently, and analyzing codebases.
 
 ## Features
 
 - **Multi-provider support:** Groq, Google Gemini, OpenAI, Anthropic Claude, and Mistral.
 - **Automated evaluation:** Run task-specific pytest tests against an agent's output.
 - **Tool-call limits:** Configure the maximum number of tool calls an agent can make per run.
-- **Experiments:** Compare baseline, skill, and control conditions across multiple repetitions.
+- **Experiments:** Compare baseline, skill-assisted, and control-assisted agent runs across multiple repetitions.
+- **Multi-agent orchestration:** Run multiple agents concurrently against the same task or assign different tasks to different agents.
+- **Multi-agent analysis:** Coordinate multiple read-only agents to analyze different parts of a project.
 - **Run archives:** Keep execution results and artifacts for later inspection.
-- **Reports:** View archive summaries, historical usage, and detailed run or experiment artifacts.
-- **Exports:** Export archive reports as JSON, HTML, or plain text.
-- **Bundled examples:** Get started with included benchmark tasks, skills, and control documents.
+- **Reports:** View archive summaries, historical usage, and detailed run, experiment, orchestration, and analysis reports.
+- **Exports:** Export supported reports as JSON, HTML, CSV, or plain text.
+- **Bundled examples:** Get started with included benchmark tasks, skills, controls, and agent configuration examples.
 
 ## Requirements
 
@@ -41,9 +45,12 @@ For development, install it in editable mode:
 python -m pip install -e .
 ```
 
-The `tameshi` command will then be available in your environment.
+This provides two command-line tools:
 
-> Tameshi's public PyPI release is not yet available. Until it is published, install it from the repository.
+- `tameshi` — benchmarking, experiments, evaluation, and benchmark reports.
+- `tameshi-agents` — multi-agent orchestration, analysis, comparison, and report exports.
+
+Tameshi's public PyPI release is not yet available. Until it is published, install it from the repository.
 
 ## Provider configuration
 
@@ -70,6 +77,8 @@ $env:GROQ_API_KEY = "your-api-key"
 ```
 
 Use the corresponding variable for your chosen provider.
+
+# Part I: Benchmarking with `tameshi`
 
 ## Quick start
 
@@ -275,18 +284,269 @@ tameshi --provider groq --model YOUR_MODEL_ID --task ./my-task
 
 The evaluator uses the task's tests to check the agent's work.
 
-## Development
+# Part II: Multi-agent systems with `tameshi-agents`
 
-Install the project and run the test suite:
+The `tameshi-agents` command provides workflows for running and comparing multiple AI agents.
+
+It supports concurrent execution, provider-specific concurrency limits, task assignment, read-only multi-file analysis, and report exports.
+
+## Initialize an agent configuration
+
+Generate a starter configuration:
+
+```bash
+tameshi-agents init
+```
+
+This creates `agents.json` in the current directory.
+
+Choose a different output path:
+
+```bash
+tameshi-agents init --output config/agents.json
+```
+
+Use `--force` to overwrite an existing configuration:
+
+```bash
+tameshi-agents init --force
+```
+
+## Run multiple agents against the same task
+
+Use `same-task` to evaluate multiple provider/model combinations against one task.
+
+```bash
+tameshi-agents same-task \
+  --task hello_world \
+  --agent groq:YOUR_MODEL_ID \
+  --agent gemini:YOUR_MODEL_ID
+```
+
+You can add more agents by repeating `--agent`.
+
+Configure the maximum number of concurrently running agents:
+
+```bash
+tameshi-agents same-task \
+  --task hello_world \
+  --agent groq:YOUR_MODEL_ID \
+  --agent gemini:YOUR_MODEL_ID \
+  --parallel 2
+```
+
+Configure the maximum number of tool calls per agent:
+
+```bash
+tameshi-agents same-task \
+  --task hello_world \
+  --agent groq:YOUR_MODEL_ID \
+  --max-tool-calls 10
+```
+
+Limit concurrent requests to a particular provider:
+
+```bash
+tameshi-agents same-task \
+  --task hello_world \
+  --agent groq:YOUR_MODEL_ID \
+  --agent groq:ANOTHER_MODEL_ID \
+  --provider-limit groq=1
+```
+
+The `--provider-limit` option can be repeated for different providers.
+
+You can also provide a custom task directory:
+
+```bash
+tameshi-agents same-task \
+  --task ./my-task \
+  --agent groq:YOUR_MODEL_ID
+```
+
+## Assign different tasks to different agents
+
+Use `different-tasks` when each agent should work on a separate task.
+
+Each assignment follows the format `PROVIDER:MODEL:TASK`.
+
+```bash
+tameshi-agents different-tasks \
+  --assignment groq:YOUR_MODEL_ID:hello_world \
+  --assignment gemini:YOUR_MODEL_ID:buggy_calculator
+```
+
+Control concurrency:
+
+```bash
+tameshi-agents different-tasks \
+  --assignment groq:YOUR_MODEL_ID:hello_world \
+  --assignment gemini:YOUR_MODEL_ID:buggy_calculator \
+  --parallel 2
+```
+
+You can also configure tool-call budgets and provider-specific concurrency limits:
+
+```bash
+tameshi-agents different-tasks \
+  --assignment groq:YOUR_MODEL_ID:hello_world \
+  --assignment groq:ANOTHER_MODEL_ID:buggy_calculator \
+  --max-tool-calls 15 \
+  --provider-limit groq=1
+```
+
+## Read-only multi-agent project analysis
+
+The `run` command executes multiple agents against a project using a JSON analysis manifest.
+
+Agents can analyze separate files or shared project context. This workflow is designed for read-only analysis rather than coordinated code modification.
+
+Start an analysis run:
+
+```bash
+tameshi-agents run --config agents.json
+```
+
+Choose a custom results directory:
+
+```bash
+tameshi-agents run \
+  --config agents.json \
+  --runs-dir ./analysis-runs
+```
+
+Set provider-specific concurrency limits:
+
+```bash
+tameshi-agents run \
+  --config agents.json \
+  --provider-limit groq=2 \
+  --provider-limit gemini=1
+```
+
+The analysis manifest defines the project, execution settings, shared files, and individual agents.
+
+A manifest includes:
+
+- **Project root:** The project directory being analyzed.
+- **Execution settings:** Parallel execution and provider concurrency limits.
+- **Shared files:** Files made available to the analysis agents.
+- **Agents:** Agent IDs, providers, models, tasks, and assigned files.
+- **Permissions:** Read-only access for analysis agents.
+- **Workspace:** Isolated workspaces for agent execution.
+
+The analysis workflow records individual agent results and a run-level summary. Runs can complete successfully, partially, or fail depending on agent execution outcomes.
+
+## Compare benchmark results
+
+Use `compare` to compare benchmark results across providers and models.
+
+```bash
+tameshi-agents compare
+```
+
+Filter by provider or model:
+
+```bash
+tameshi-agents compare --provider groq
+tameshi-agents compare --model YOUR_MODEL_ID
+```
+
+Use a custom runs directory:
+
+```bash
+tameshi-agents compare --runs-dir ./my-runs
+```
+
+Export comparison results as CSV:
+
+```bash
+tameshi-agents compare --export csv
+```
+
+Choose an output file:
+
+```bash
+tameshi-agents compare --export csv --output comparison.csv
+```
+
+## Export orchestration reports
+
+Export an existing orchestration report using its JSON report path.
+
+JSON:
+
+```bash
+tameshi-agents export \
+  --report path/to/report.json \
+  --format json
+```
+
+HTML:
+
+```bash
+tameshi-agents export \
+  --report path/to/report.json \
+  --format html
+```
+
+Plain text:
+
+```bash
+tameshi-agents export \
+  --report path/to/report.json \
+  --format txt
+```
+
+CSV:
+
+```bash
+tameshi-agents export \
+  --report path/to/report.json \
+  --format csv
+```
+
+Specify a custom output path:
+
+```bash
+tameshi-agents export \
+  --report path/to/report.json \
+  --format html \
+  --output reports/orchestration.html
+```
+
+## Multi-agent run storage
+
+By default, agent execution and analysis results are stored under Tameshi's application data directory.
+
+You can override the results directory using `--runs-dir` on supported commands:
+
+```bash
+tameshi-agents same-task \
+  --task hello_world \
+  --agent groq:YOUR_MODEL_ID \
+  --runs-dir ./agent-runs
+```
+
+# Development
+
+Install the project in editable mode:
 
 ```bash
 python -m pip install -e .
+```
+
+Run the test suite:
+
+```bash
 python -m pytest
 ```
 
 Provider adapter tests use mocked SDK calls, so the test suite does not require live provider API keys.
 
-## CLI reference
+# CLI reference
+
+## `tameshi`
 
 ```bash
 tameshi --help
@@ -296,7 +556,7 @@ tameshi --help
 |---|---|
 | `--version` | Display the installed version |
 | `--provider` | Select a provider |
-| `--task` | Select a task directory |
+| `--task` | Select a built-in task or custom task directory |
 | `--model` | Select a model ID |
 | `--max-tool-calls` | Set the maximum agent tool calls per run |
 | `--runs-dir` | Override the run storage directory |
@@ -312,6 +572,32 @@ tameshi --help
 | `--run-details` | Inspect an individual run's artifacts |
 | `--full` | Include full prompts, responses, and tool arguments in artifact reports |
 
-## License
+## `tameshi-agents`
+
+```bash
+tameshi-agents --help
+```
+
+| Command | Description |
+|---|---|
+| `init` | Create a starter agent configuration |
+| `same-task` | Run multiple agents against the same task |
+| `different-tasks` | Assign a different task to each agent |
+| `run` | Run read-only multi-file agent analysis from a JSON manifest |
+| `compare` | Compare benchmark results across providers and models |
+| `export` | Export an existing orchestration report |
+
+### Common `tameshi-agents` options
+
+| Option | Description |
+|---|---|
+| `--parallel` | Maximum number of concurrently running agents |
+| `--max-tool-calls` | Maximum tool calls allowed per agent |
+| `--runs-dir` | Set the directory for execution or analysis results |
+| `--provider-limit` | Limit concurrent agents for a provider; can be repeated |
+| `--output` | Set an output path for configuration, comparison, or report exports |
+| `--format` | Select an orchestration report export format |
+
+# License
 
 Add your chosen open-source license before publishing the project.
