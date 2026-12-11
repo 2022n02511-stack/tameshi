@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-
+from datetime import datetime
 from skilltest.paths import get_default_runs_dir, get_resource_path
 from skilltest.task_loader import load_task
 from skilltest.comparison_report import (
@@ -385,6 +385,29 @@ def build_parser():
     return parser
 
 
+def format_report_timestamp(value):
+    if value is None:
+        return "-"
+
+    try:
+        if isinstance(value, (int, float)):
+            timestamp = datetime.fromtimestamp(value).astimezone()
+        else:
+            try:
+                timestamp = datetime.fromtimestamp(
+                    float(value)
+                ).astimezone()
+            except (ValueError, TypeError):
+                timestamp = datetime.fromisoformat(
+                    str(value).replace("Z", "+00:00")
+                ).astimezone()
+
+        return timestamp.strftime("%Y-%m-%d %H:%M:%S %Z")
+
+    except (ValueError, TypeError, OSError, OverflowError):
+        return str(value)
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -438,7 +461,7 @@ def main():
                     f"{report['type']:<18} "
                     f"{str(report.get('status') or '-'):<12} "
                     f"{str(report.get('id') or '-'):<34} "
-                    f"{str(report.get('timestamp') or '-')}"
+                    f"{format_report_timestamp(report.get('timestamp'))}"
                 )
 
             print(f"\n{len(reports)} report(s) found.")

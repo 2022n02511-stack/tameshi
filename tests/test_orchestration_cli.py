@@ -7,7 +7,7 @@ from skilltest.orchestration.analysis_runner import (
     AnalysisRunResult,
     run_analysis_agents,
 )
-
+import pytest
 
 def test_compare_parser_accepts_filters():
     parser = cli.build_parser()
@@ -378,3 +378,196 @@ def test_reports_export_orchestration_html(monkeypatch, tmp_path, capsys):
     assert result == 0
     assert calls == [(report_path, output_path)]
     assert "Report exported:" in capsys.readouterr().out
+
+def test_format_report_timestamp():
+    from datetime import datetime
+
+    timestamp = 1796990400
+    expected = datetime.fromtimestamp(
+        timestamp
+    ).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+
+    assert cli.format_report_timestamp(timestamp) == expected
+
+
+def test_format_report_timestamp_iso_string():
+    from datetime import datetime
+
+    timestamp = "2026-12-11T12:00:00+00:00"
+    expected = datetime.fromisoformat(
+        timestamp
+    ).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+
+    assert cli.format_report_timestamp(timestamp) == expected
+
+
+def test_format_report_timestamp_missing():
+    assert cli.format_report_timestamp(None) == "-"
+
+def test_reports_show_orchestration(tmp_path, monkeypatch):
+    import json
+
+    report_path = tmp_path / "orchestration.json"
+    report_path.write_text(
+        json.dumps({"report_type": "orchestration"}),
+        encoding="utf-8",
+    )
+
+    report = {
+        "type": "orchestration",
+        "id": "orchestration-1",
+        "path": str(report_path),
+    }
+
+    displayed = {}
+
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda runs_dir: [report],
+    )
+
+    monkeypatch.setattr(
+        cli,
+        "display_orchestration_report",
+        lambda data: displayed.update(data),
+    )
+
+    with patch(
+        "sys.argv",
+        [
+            "tameshi-agents",
+            "reports",
+            "show",
+            "orchestration-1",
+            "--type",
+            "orchestration",
+        ],
+    ):
+        result = cli.main()
+
+    assert result == 0
+    assert displayed == {"report_type": "orchestration"}
+
+@pytest.mark.parametrize(
+    ("format_name", "exporter_name"),
+    [
+        ("json", "export_analysis_json"),
+        ("html", "export_analysis_html"),
+        ("txt", "export_analysis_txt"),
+        ("csv", "export_analysis_csv"),
+    ],
+)
+def test_reports_export_analysis_formats(
+    format_name,
+    exporter_name,
+    monkeypatch,
+    tmp_path,
+    capsys,
+):
+    report_path = tmp_path / "analysis.json"
+    report_path.write_text("{}", encoding="utf-8")
+
+    output_path = tmp_path / f"analysis.{format_name}"
+    calls = []
+
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda runs_dir: [
+            {
+                "type": "analysis",
+                "id": "analysis-1",
+                "path": str(report_path),
+            }
+        ],
+    )
+
+    def fake_exporter(source, output_path=None):
+        calls.append((source, output_path))
+        return output_path
+
+
+    monkeypatch.setattr(
+        cli,
+        exporter_name,
+        fake_exporter,
+    )
+
+    with patch(
+        "sys.argv",
+        [
+            "tameshi-agents",
+            "reports",
+            "export",
+            "analysis-1",
+            "--format",
+            format_name,
+            "--output",
+            str(output_path),
+        ],
+    ):
+        result = cli.main()
+
+    assert result == 0
+    assert calls == [(report_path, output_path)]
+    assert "Report exported:" in capsys.readouterr().out
+
+def test_reports_show_rejects_ambiguous_id(monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda runs_dir: [
+            {"type": "analysis", "id": "duplicate-id", "path": "analysis.json"},
+            {
+                "type": "orchestration",
+                "id": "duplicate-id",
+                "path": "orchestration.json",
+            },
+        ],
+    )
+
+    with patch(
+        "sys.argv",
+        ["tameshi-agents", "reports", "show", "duplicate-id"],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+
+    assert exc.value.code == 2
+
+def test_reports_show_rejects_missing_id(monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda runs_dir: [],
+    )
+
+    with patch(
+        "sys.argv",
+        ["tameshi-agents", "reports", "show", "missing-id"],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+
+    assert exc.value.code == 2
+
+def test_reports_list_handles_empty_results(monkeypatch, capsys):
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda runs_dir: [],
+    )
+
+    with patch(
+        "sys.argv",
+        ["tameshi-agents", "reports", "list"],
+    ):
+        result = cli.main()
+
+    assert result == 0
+    assert "No agent reports found." in capsys.readouterr().out
