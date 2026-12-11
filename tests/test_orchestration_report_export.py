@@ -41,6 +41,7 @@ def make_report(tmp_path):
                     "total": 100,
                 },
                 "benchmark_result": {"run_id": "run-1"},
+                "failure_category": None,
             },
             {
                 "agent_id": "agent-2",
@@ -56,6 +57,7 @@ def make_report(tmp_path):
                     "total": 50,
                 },
                 "benchmark_result": None,
+                "failure_category": "connection_error",
             },
         ],
     }
@@ -76,6 +78,8 @@ def test_export_json(tmp_path):
     exported = json.loads(output.read_text(encoding="utf-8"))
     assert exported["orchestration_id"] == "orch-export-test"
     assert exported["summary"]["failed"] == 1
+    assert exported["agents"][1]["failure_category"] == "connection_error"
+
 
 
 def test_export_txt_includes_summary_and_failures(tmp_path):
@@ -90,6 +94,8 @@ def test_export_txt_includes_summary_and_failures(tmp_path):
     assert "agent-2" in content
     assert "Provider unavailable" in content
     assert "Total tokens: 150" in content
+    assert "Failure category: connection_error" in content
+
 
 
 def test_export_csv_includes_each_agent(tmp_path):
@@ -106,6 +112,8 @@ def test_export_csv_includes_each_agent(tmp_path):
     assert rows[1]["status"] == "failed"
     assert rows[1]["error"] == "Provider unavailable"
     assert rows[0]["summary_total_tokens"] == "150"
+    assert rows[1]["failure_category"] == "connection_error"
+
 
 
 def test_export_html_safely_embeds_untrusted_content(tmp_path):
@@ -130,6 +138,8 @@ def test_export_html_safely_embeds_untrusted_content(tmp_path):
     # The report still contains the original data in escaped JSON form.
     assert "Provider unavailable" in content
     assert 'id="report-data"' in content
+    assert "connection_error" in content
+    assert "Failure category" in content
 
 
 def test_export_rejects_non_orchestration_report(tmp_path):
