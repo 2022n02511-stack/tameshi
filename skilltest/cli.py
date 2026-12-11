@@ -273,6 +273,8 @@ def main():
         help="Optional output file path",
     )
 
+    
+
     args = parser.parse_args()
 
     if args.command == "reports":
