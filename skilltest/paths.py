@@ -98,3 +98,17 @@ def resolve_control_path(value: str | Path) -> Path:
         return bundled_file.resolve()
 
     raise FileNotFoundError(f"Control not found: {value}")
+
+def resolve_task_path(value: str | Path) -> Path:
+    """Resolve a built-in task name or custom task directory."""
+    path = Path(value).expanduser()
+
+    if path.is_dir():
+        return path.resolve()
+
+    bundled_path = get_resource_path("tasks", str(value))
+
+    if bundled_path.is_dir():
+        return bundled_path.resolve()
+
+    raise FileNotFoundError(f"Task not found: {value}")

@@ -432,3 +432,58 @@ def test_cli_rejects_unknown_experiment_skill(monkeypatch):
 
     assert exc.value.code == 2
     adapter_class.assert_not_called()
+
+def test_cli_resolves_builtin_task_name(monkeypatch, tmp_path):
+    adapter = MagicMock()
+    adapter.model = "mock-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=adapter),
+    )
+
+    load_task = MagicMock(return_value=MagicMock(id="buggy_calculator"))
+    monkeypatch.setattr(cli, "load_task", load_task)
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+    monkeypatch.setattr(cli, "run_task", MagicMock())
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--task", "buggy_calculator",
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    cli.main()
+
+    assert load_task.call_args.args[0] == cli.resolve_task_path(
+        "buggy_calculator"
+    )
+
+
+def test_cli_rejects_unknown_task_before_provider_initialization(
+    monkeypatch,
+):
+    adapter_class = MagicMock()
+    monkeypatch.setattr(cli, "GroqAdapter", adapter_class)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--task", "missing-task",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    adapter_class.assert_not_called()

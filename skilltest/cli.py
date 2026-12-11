@@ -15,6 +15,7 @@ from skilltest.paths import (
     get_default_runs_dir,
     resolve_skill_path,
     resolve_control_path,
+    resolve_task_path
 )
 from skilltest.usage_report import display_usage_report
 from skilltest.archive_report import display_archive_report
@@ -76,6 +77,7 @@ def main():
     parser.add_argument(
         "--task",
         default=str(get_default_task_dir()),
+        help="Built-in task name (e.g. hello_world) or path to a task directory",
     )
 
     parser.add_argument(
@@ -94,6 +96,7 @@ def main():
     parser.add_argument(
         "--runs-dir",
         default=str(get_default_runs_dir()),
+        help="Directory for storing benchmark runs and reports",
     )
 
     parser.add_argument(
@@ -617,6 +620,14 @@ def main():
             "--provider is required unless using a report-only command"
         )
 
+    # Resolve and load the benchmark task.
+    try:
+        args.task = resolve_task_path(args.task)
+    except FileNotFoundError as exc:
+        parser.error(str(exc))
+
+    task = load_task(args.task)    
+
         # Initialize the selected provider.
     adapters = {
         "groq": GroqAdapter,
@@ -662,8 +673,6 @@ def main():
                 "Run with --list-models to see available models."
             )
 
-    # Load the benchmark task.
-    task = load_task(args.task)
 
     # Display the Tameshi startup dashboard.
     display_startup(
