@@ -18,14 +18,10 @@ from skilltest.adapters.base import (
 from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
+    get_tool_definitions,
 )
 from skilltest.adapters.retry import retry_api_call
 
-
-
-VALID_TOOL_NAMES = {
-    tool["name"] for tool in TOOL_DEFINITIONS
-}
 
 
 
@@ -69,10 +65,14 @@ def classify_openai_error(error):
 
 
 
-def convert_tools_to_openai():
+def convert_tools_to_openai(tool_definitions=None):
+
+    if tool_definitions is None:
+        tool_definitions = TOOL_DEFINITIONS
+
     openai_tools = []
 
-    for tool in TOOL_DEFINITIONS:
+    for tool in tool_definitions:
         properties = {}
         required = []
 
@@ -106,6 +106,7 @@ class OpenAIAdapter:
         self,
         model: str = "gpt-4o-mini",
         max_tool_calls: int = 10,
+        tool_profile: str = "full",
     ):
         if max_tool_calls < 0:
             raise ValueError("max_tool_calls cannot be negative")
@@ -123,6 +124,11 @@ class OpenAIAdapter:
         )
         self.model = model
         self.max_tool_calls = max_tool_calls
+        self.tool_profile = tool_profile
+        self.tool_definitions = get_tool_definitions(tool_profile)
+        self.valid_tool_names = {
+            tool["name"] for tool in self.tool_definitions
+        }
 
     def list_models(self) -> list[str]:
         """Return models available through this OpenAI account."""
@@ -151,7 +157,7 @@ class OpenAIAdapter:
                     lambda: self.client.chat.completions.create(
                         model=self.model,
                         messages=messages,
-                        tools=convert_tools_to_openai(),
+                        tools=convert_tools_to_openai(self.tool_definitions),
                         tool_choice="auto",
                     ),
                     should_retry=lambda error: classify_openai_error(error) in {
@@ -210,7 +216,7 @@ class OpenAIAdapter:
 
                         tool_calls_used += 1
 
-                        if tool_name not in VALID_TOOL_NAMES:
+                        if tool_name not in self.valid_tool_names:
                             raise ValueError(
                                 f"Unknown tool name: {tool_name}"
                             )
@@ -228,6 +234,7 @@ class OpenAIAdapter:
                             tool_name,
                             arguments,
                             task.workspace,
+                            tool_profile=self.tool_profile,
                         )
 
                         result = {

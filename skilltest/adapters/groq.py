@@ -3,7 +3,13 @@ import os
 import json
 from time import perf_counter
 
-from openai import OpenAI
+from openai import (
+    OpenAI,
+    APITimeoutError,
+    APIConnectionError,
+    APIStatusError,
+    RateLimitError,
+)
 
 from skilltest.adapters.base import (
     AgentTask,
@@ -13,21 +19,9 @@ from skilltest.adapters.base import (
 from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
+    get_tool_definitions,
 )
-from openai import (
-    OpenAI,
-    APITimeoutError,
-    APIConnectionError,
-    APIStatusError,
-    RateLimitError,
-)
-
 from skilltest.adapters.retry import retry_api_call
-
-
-VALID_TOOL_NAMES = {
-    tool["name"] for tool in TOOL_DEFINITIONS
-}
 
 
 def classify_groq_error(error):
@@ -53,17 +47,22 @@ def classify_groq_error(error):
     if "attempted to call tool" in message or "not in request.tools" in message:
         return "invalid_tool_name"
 
-    if "failed to parse tool call arguments" in message or "tool_use_failed" in message:
+    if (
+        "failed to parse tool call arguments" in message
+        or "tool_use_failed" in message
+    ):
         return "malformed_tool_call"
 
     return "agent_error"
 
 
+def convert_tools_to_groq(tool_definitions=None):
+    if tool_definitions is None:
+        tool_definitions = TOOL_DEFINITIONS
 
-def convert_tools_to_groq():
     groq_tools = []
 
-    for tool in TOOL_DEFINITIONS:
+    for tool in tool_definitions:
         properties = {}
         required = []
 
@@ -97,6 +96,7 @@ class GroqAdapter:
         self,
         model: str = "openai/gpt-oss-20b",
         max_tool_calls: int = 10,
+        tool_profile: str = "full",
     ):
         if max_tool_calls < 0:
             raise ValueError("max_tool_calls cannot be negative")
@@ -116,6 +116,11 @@ class GroqAdapter:
 
         self.model = model
         self.max_tool_calls = max_tool_calls
+        self.tool_profile = tool_profile
+        self.tool_definitions = get_tool_definitions(tool_profile)
+        self.valid_tool_names = {
+            tool["name"] for tool in self.tool_definitions
+        }
 
     def list_models(self) -> list[str]:
         """Return active models available through this Groq account."""
@@ -125,11 +130,12 @@ class GroqAdapter:
             model.id
             for model in response.data
             if getattr(model, "active", True) is not False
-        )  
+        )
 
     def run(self, task: AgentTask) -> AgentResult:
         started_at = perf_counter()
         tool_call_records = []
+        tool_results = []
 
         input_tokens = 0
         output_tokens = 0
@@ -148,7 +154,9 @@ class GroqAdapter:
                     lambda: self.client.chat.completions.create(
                         model=self.model,
                         messages=messages,
-                        tools=convert_tools_to_groq(),
+                        tools=convert_tools_to_groq(
+                            self.tool_definitions
+                        ),
                         tool_choice="auto",
                     ),
                     should_retry=lambda error: classify_groq_error(error) in {
@@ -168,9 +176,15 @@ class GroqAdapter:
                 message = response.choices[0].message
 
                 if not message.tool_calls:
+                    content = message.content or ""
+
                     return AgentResult(
-                        response=message.content or "",
-                        success=True,
+                        response=content,
+                        success=bool(content.strip()),
+                        error=(
+                            None if content.strip()
+                            else "Model returned an empty response."
+                        ),
                         input_tokens=input_tokens if usage_reported else None,
                         output_tokens=output_tokens if usage_reported else None,
                         total_tokens=total_tokens if usage_reported else None,
@@ -186,7 +200,7 @@ class GroqAdapter:
                             "id": call.id,
                             "type": "function",
                             "function": {
-                                "name": call.function.name,
+                                "name": call.function.name.split("<|")[0].strip(),
                                 "arguments": call.function.arguments,
                             },
                         }
@@ -195,7 +209,7 @@ class GroqAdapter:
                 })
 
                 for tool_call in message.tool_calls:
-                    tool_name = tool_call.function.name
+                    tool_name = tool_call.function.name.split("<|")[0].strip()
                     arguments = {}
                     tool_started_at = perf_counter()
 
@@ -206,6 +220,11 @@ class GroqAdapter:
                             )
 
                         tool_calls_used += 1
+
+                        if tool_name not in self.valid_tool_names:
+                            raise ValueError(
+                                f"Unknown tool name: {tool_name}"
+                            )
 
                         arguments = json.loads(
                             tool_call.function.arguments
@@ -220,6 +239,7 @@ class GroqAdapter:
                             tool_name,
                             arguments,
                             task.workspace,
+                            tool_profile=self.tool_profile,
                         )
 
                         result = {
@@ -251,6 +271,12 @@ class GroqAdapter:
                         )
                     )
 
+                    tool_results.append({
+                        "tool": tool_name,
+                        "arguments": arguments,
+                        "result": result,
+                    })
+
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tool_call.id,
@@ -261,20 +287,35 @@ class GroqAdapter:
                         ),
                     })
 
-            # Tool-call limit reached. Ask the model to finish.
-            messages.append({
-                "role": "user",
-                "content": (
-                    "You have reached the tool-call limit. "
-                    "Do not request more tools. Give your final response "
-                    "using the information already available."
-                ),
-            })
+            # Tool-call limit reached. Ask the model to finish
+            # without including previous tool-call metadata.
+            final_messages = [
+                {
+                    "role": "user",
+                    "content": (
+                        task.prompt
+                        + "\n\nThe tool-call limit has been reached. "
+                        "Provide your final response using the actual "
+                        "tool results below. Do not request or call tools."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "Tool execution results:\n"
+                        + json.dumps(
+                            tool_results,
+                            ensure_ascii=False,
+                            default=str,
+                        )
+                    ),
+                },
+            ]
 
             final_response = retry_api_call(
                 lambda: self.client.chat.completions.create(
                     model=self.model,
-                    messages=messages,
+                    messages=final_messages,
                 ),
                 should_retry=lambda error: classify_groq_error(error) in {
                     "rate_limit",
@@ -290,9 +331,17 @@ class GroqAdapter:
                 output_tokens += final_response.usage.completion_tokens or 0
                 total_tokens += final_response.usage.total_tokens or 0
 
+            final_message = final_response.choices[0].message
+            final_content = final_message.content or ""
+
             return AgentResult(
-                response=final_response.choices[0].message.content or "",
-                success=True,
+                response=final_content,
+                success=bool(final_content.strip()),
+                error=(
+                    None
+                    if final_content.strip()
+                    else "Model returned an empty final response after reaching the tool-call limit."
+                ),
                 input_tokens=input_tokens if usage_reported else None,
                 output_tokens=output_tokens if usage_reported else None,
                 total_tokens=total_tokens if usage_reported else None,

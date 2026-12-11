@@ -2,7 +2,9 @@
 import json
 import os
 from time import perf_counter
+
 import httpx
+
 from skilltest.adapters.retry import retry_api_call
 from mistralai.client.errors import (
     SDKError,
@@ -12,6 +14,7 @@ from mistralai.client.errors import (
 )
 from mistralai.client.utils.retries import RetryConfig, BackoffStrategy
 from mistralai.client import Mistral
+
 from skilltest.adapters.base import (
     AgentTask,
     AgentResult,
@@ -20,12 +23,8 @@ from skilltest.adapters.base import (
 from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
+    get_tool_definitions,
 )
-
-
-VALID_TOOL_NAMES = {
-    tool["name"] for tool in TOOL_DEFINITIONS
-}
 
 
 def classify_mistral_error(error):
@@ -86,10 +85,13 @@ def classify_mistral_error(error):
     return "agent_error"
 
 
-def convert_tools_to_mistral():
+def convert_tools_to_mistral(tool_definitions=None):
+    if tool_definitions is None:
+        tool_definitions = TOOL_DEFINITIONS
+
     mistral_tools = []
 
-    for tool in TOOL_DEFINITIONS:
+    for tool in tool_definitions:
         properties = {}
         required = []
 
@@ -134,6 +136,7 @@ class MistralAdapter:
         self,
         model: str = "mistral-small-latest",
         max_tool_calls: int = 10,
+        tool_profile: str = "full",
     ):
         if max_tool_calls < 0:
             raise ValueError("max_tool_calls cannot be negative")
@@ -160,7 +163,12 @@ class MistralAdapter:
         )
         self.model = model
         self.max_tool_calls = max_tool_calls
-        self.tools = convert_tools_to_mistral()
+        self.tool_profile = tool_profile
+        self.tool_definitions = get_tool_definitions(tool_profile)
+        self.valid_tool_names = {
+            tool["name"] for tool in self.tool_definitions
+        }
+        self.tools = convert_tools_to_mistral(self.tool_definitions)
 
     def list_models(self) -> list[str]:
         """Return models available through the Mistral account."""
@@ -234,7 +242,7 @@ class MistralAdapter:
 
                         tool_calls_used += 1
 
-                        if tool_name not in VALID_TOOL_NAMES:
+                        if tool_name not in self.valid_tool_names:
                             raise ValueError(
                                 f"Unknown tool name: {tool_name}"
                             )
@@ -256,6 +264,7 @@ class MistralAdapter:
                             tool_name,
                             arguments,
                             task.workspace,
+                            tool_profile=self.tool_profile,
                         )
 
                         tool_result = {

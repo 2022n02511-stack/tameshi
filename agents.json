@@ -1,0 +1,44 @@
+
+{
+  "version": 1,
+  "project_root": ".",
+  "execution": {
+    "parallel": 2,
+    "provider_limits": {
+      "groq": 2
+    }
+  },
+  "shared_files": [],
+  "agents": [
+    {
+      "id": "orchestration-review",
+      "role": "analyst",
+      "provider": "groq",
+      "model": "qwen/qwen3.8-27b",
+      "task": "Review the assigned orchestration code. Read the specified file and provide three findings. Do not modify files.",
+      "permissions": "read_only",
+      "workspace": {
+        "mode": "isolated"
+      },
+      "depends_on": [],
+      "files": [
+        "skilltest/orchestration/analysis_runner.py"
+      ]
+    },
+    {
+      "id": "test-review",
+      "role": "analyst",
+      "provider": "groq",
+      "model": "qwen/qwen3.8-27b",
+      "task": "Review the assigned test code. Read the specified file and provide three observations. Do not modify files.",
+      "permissions": "read_only",
+      "workspace": {
+        "mode": "isolated"
+      },
+      "depends_on": [],
+      "files": [
+        "tests/test_orchestration.py"
+      ]
+    }
+  ]
+}

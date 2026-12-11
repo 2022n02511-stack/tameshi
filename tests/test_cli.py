@@ -113,3 +113,377 @@ def test_cli_help_mentions_all_providers(capsys, monkeypatch):
 
     for provider in ["groq", "gemini", "openai", "claude", "mistral"]:
         assert provider in output
+
+def test_reports_show_benchmark_run(monkeypatch):
+    report = {
+        "id": "run-123",
+        "type": "benchmark_run",
+    }
+    monkeypatch.setattr(cli, "discover_reports", lambda _: [report])
+    display = MagicMock()
+    monkeypatch.setattr(cli, "display_run_artifacts", display)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "run-123", "--runs-dir", "/tmp/runs"],
+    )
+
+    cli.main()
+
+    display.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        run_id="run-123",
+        full=False,
+    )
+
+
+def test_reports_show_benchmark_experiment(monkeypatch):
+    report = {
+        "id": "experiment-123",
+        "type": "benchmark_experiment",
+    }
+    monkeypatch.setattr(cli, "discover_reports", lambda _: [report])
+    display = MagicMock()
+    monkeypatch.setattr(cli, "display_experiment_artifacts", display)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "show", "experiment-123",
+            "--runs-dir", "/tmp/runs", "--full",
+        ],
+    )
+
+    cli.main()
+
+    display.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        experiment_id="experiment-123",
+        full=True,
+    )
+
+
+def test_reports_show_unknown_id(monkeypatch):
+    monkeypatch.setattr(cli, "discover_reports", lambda _: [])
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "missing"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+
+
+def test_reports_show_ambiguous_id_requires_type(monkeypatch):
+    reports = [
+        {"id": "duplicate", "type": "benchmark_run"},
+        {"id": "duplicate", "type": "benchmark_experiment"},
+    ]
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "duplicate"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+
+def test_reports_export_benchmark_run(monkeypatch, capsys):
+    export = MagicMock(return_value="/tmp/run.json")
+    monkeypatch.setattr(cli, "export_individual_json_report", export)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", "run-123",
+            "--type", "benchmark_run",
+            "--format", "json",
+            "--runs-dir", "/tmp/runs",
+        ],
+    )
+
+    cli.main()
+
+    export.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        report_id="run-123",
+        report_type="benchmark_run",
+        output_path=None,
+    )
+    assert "/tmp/run.json" in capsys.readouterr().out
+
+
+def test_reports_export_archive(monkeypatch):
+    export = MagicMock(return_value="/tmp/archive.json")
+    monkeypatch.setattr(cli, "export_json_report", export)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export",
+            "--type", "archive",
+            "--format", "json",
+            "--runs-dir", "/tmp/runs",
+        ],
+    )
+
+    cli.main()
+
+    export.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        output_path=None,
+    )
+
+
+def test_reports_export_comparison(monkeypatch):
+    export = MagicMock(return_value="/tmp/comparison.csv")
+    monkeypatch.setattr(cli, "export_comparison_csv", export)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export",
+            "--type", "comparison",
+            "--format", "csv",
+            "--runs-dir", "/tmp/runs",
+        ],
+    )
+
+    cli.main()
+
+    export.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        output_path=None,
+    )
+
+
+def test_reports_export_rejects_unsupported_individual_format(monkeypatch):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", "run-123",
+            "--type", "benchmark_run",
+            "--format", "html",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+
+
+def test_reports_export_rejects_unsupported_comparison_format(monkeypatch):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export",
+            "--type", "comparison",
+            "--format", "json",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2    
+
+
+def test_reports_export_individual_requires_id(monkeypatch):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export",
+            "--type", "benchmark_run",
+            "--format", "json",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2    
+
+def test_cli_resolves_builtin_experiment_resources(
+    monkeypatch,
+    tmp_path,
+):
+    adapter = MagicMock()
+    adapter.model = "mock-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=adapter),
+    )
+    monkeypatch.setattr(
+        cli,
+        "load_task",
+        lambda _: MagicMock(id="hello_world"),
+    )
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+
+    run_experiment = MagicMock()
+    monkeypatch.setattr(cli, "run_experiment", run_experiment)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--experiment",
+            "--skill", "python",
+            "--control", "python",
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    cli.main()
+
+    kwargs = run_experiment.call_args.kwargs
+
+    assert kwargs["skill_file"] == cli.resolve_skill_path("python")
+    assert kwargs["control_file"] == cli.resolve_control_path("python")
+
+
+def test_cli_accepts_custom_experiment_resource_paths(
+    monkeypatch,
+    tmp_path,
+):
+    skill_file = tmp_path / "custom-skill.md"
+    control_file = tmp_path / "custom-control.md"
+    skill_file.write_text("# Custom skill", encoding="utf-8")
+    control_file.write_text("# Custom control", encoding="utf-8")
+
+    adapter = MagicMock()
+    adapter.model = "mock-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=adapter),
+    )
+    monkeypatch.setattr(
+        cli,
+        "load_task",
+        lambda _: MagicMock(id="hello_world"),
+    )
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+
+    run_experiment = MagicMock()
+    monkeypatch.setattr(cli, "run_experiment", run_experiment)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--experiment",
+            "--skill", str(skill_file),
+            "--control", str(control_file),
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    cli.main()
+
+    kwargs = run_experiment.call_args.kwargs
+
+    assert kwargs["skill_file"] == skill_file.resolve()
+    assert kwargs["control_file"] == control_file.resolve()
+
+
+def test_cli_rejects_unknown_experiment_skill(monkeypatch):
+    adapter_class = MagicMock()
+    monkeypatch.setattr(cli, "GroqAdapter", adapter_class)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--experiment",
+            "--skill", "missing-skill",
+            "--control", "python",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    adapter_class.assert_not_called()
+
+def test_cli_resolves_builtin_task_name(monkeypatch, tmp_path):
+    adapter = MagicMock()
+    adapter.model = "mock-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=adapter),
+    )
+
+    load_task = MagicMock(return_value=MagicMock(id="buggy_calculator"))
+    monkeypatch.setattr(cli, "load_task", load_task)
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+    monkeypatch.setattr(cli, "run_task", MagicMock())
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--task", "buggy_calculator",
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    cli.main()
+
+    assert load_task.call_args.args[0] == cli.resolve_task_path(
+        "buggy_calculator"
+    )
+
+
+def test_cli_rejects_unknown_task_before_provider_initialization(
+    monkeypatch,
+):
+    adapter_class = MagicMock()
+    monkeypatch.setattr(cli, "GroqAdapter", adapter_class)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--task", "missing-task",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    adapter_class.assert_not_called()

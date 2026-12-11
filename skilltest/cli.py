@@ -10,13 +10,21 @@ from skilltest.adapters.gemini import GeminiAdapter
 from skilltest.adapters.openai import OpenAIAdapter
 from skilltest.adapters.claude import ClaudeAdapter
 from skilltest.adapters.mistral import MistralAdapter
-from skilltest.paths import get_default_task_dir, get_default_runs_dir
+from skilltest.paths import (
+    get_default_task_dir,
+    get_default_runs_dir,
+    resolve_skill_path,
+    resolve_control_path,
+    resolve_task_path
+)
 from skilltest.usage_report import display_usage_report
 from skilltest.archive_report import display_archive_report
 from skilltest.export_report import (
     export_json_report,
     export_html_report,
     export_txt_report,
+    export_csv_report,
+    export_individual_json_report
 )
 
 from skilltest.artifact_report import (
@@ -24,6 +32,9 @@ from skilltest.artifact_report import (
     display_run_artifacts,
 )
 from importlib.metadata import PackageNotFoundError, version
+from skilltest.report_manager import discover_reports
+from rich.console import Console
+from skilltest.comparison_report import export_comparison_csv
 
 def non_negative_int(value):
     try:
@@ -66,6 +77,7 @@ def main():
     parser.add_argument(
         "--task",
         default=str(get_default_task_dir()),
+        help="Built-in task name (e.g. hello_world) or path to a task directory",
     )
 
     parser.add_argument(
@@ -84,6 +96,7 @@ def main():
     parser.add_argument(
         "--runs-dir",
         default=str(get_default_runs_dir()),
+        help="Directory for storing benchmark runs and reports",
     )
 
     parser.add_argument(
@@ -106,7 +119,7 @@ def main():
 
     parser.add_argument(
         "--export",
-        choices=["json", "html", "txt"],
+        choices=["json", "html", "txt", "csv"],
         help="Export the archive report instead of displaying it",
     )
 
@@ -139,12 +152,12 @@ def main():
 
     parser.add_argument(
         "--skill",
-        help="Path to the skill document",
+        help="Built-in skill name (e.g. python) or path to a skill document",
     )
 
     parser.add_argument(
         "--control",
-        help="Path to the control document",
+        help="Built-in control name (e.g. python) or path to a control document",
     )
 
     parser.add_argument(
@@ -165,7 +178,274 @@ def main():
         help="Display complete prompts, responses, and tool arguments",
     )
 
+    subparsers = parser.add_subparsers(dest="command")
+
+    reports_parser = subparsers.add_parser(
+        "reports",
+        help="Discover and manage saved reports",
+    )
+    reports_subparsers = reports_parser.add_subparsers(
+        dest="reports_command",
+        required=True,
+    )
+
+    reports_list_parser = reports_subparsers.add_parser(
+        "list",
+        help="List saved reports",
+    )
+    reports_list_parser.add_argument(
+        "--runs-dir",
+        default=str(get_default_runs_dir()),
+        help="Directory containing saved runs and reports",
+    )
+
+    reports_list_parser.add_argument(
+        "--type",
+        dest="report_type",
+        choices=[
+            "benchmark_run",
+            "benchmark_experiment",
+            "analysis",
+            "orchestration",
+        ],
+        help="Only show reports of this type",
+    )
+
+    show_parser = reports_subparsers.add_parser(
+        "show",
+        help="Show a report",
+    )
+    show_parser.add_argument(
+        "report_id",
+        help="Report ID",
+    )
+    show_parser.add_argument(
+        "--runs-dir",
+        default=str(get_default_runs_dir()),
+        help="Directory containing Tameshi runs",
+    )
+    show_parser.add_argument(
+        "--type",
+        dest="report_type",
+        choices=["benchmark_run", "benchmark_experiment"],
+        help="Report type (required if the ID is ambiguous)",
+    )
+    show_parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Show full artifact details",
+    )
+
+    export_parser = reports_subparsers.add_parser(
+        "export",
+        help="Export a saved report",
+    )
+    export_parser.add_argument(
+        "report_id",
+        nargs="?",
+        help="Report ID (required for individual reports)",
+    )
+    export_parser.add_argument(
+        "--type",
+        dest="report_type",
+        required=True,
+        choices=[
+            "benchmark_run",
+            "benchmark_experiment",
+            "archive",
+            "comparison",
+        ],
+        help="Type of report to export",
+    )
+    export_parser.add_argument(
+        "--format",
+        required=True,
+        choices=["json", "html", "txt", "csv"],
+        help="Export format",
+    )
+    export_parser.add_argument(
+        "--runs-dir",
+        default=str(get_default_runs_dir()),
+        help="Directory containing Tameshi runs",
+    )
+    export_parser.add_argument(
+        "--output",
+        help="Optional output file path",
+    )
+
     args = parser.parse_args()
+
+    if args.command == "reports":
+        if args.reports_command == "list":
+            reports = discover_reports(args.runs_dir)
+
+            if args.report_type:
+                reports = [
+                    report for report in reports
+                    if report["type"] == args.report_type
+                ]
+
+            console = Console()
+
+            if not reports:
+                console.print("[yellow]No reports found.[/]")
+                return
+
+            console.print(
+                f"[bold bright_white]{'TYPE':<22}[/] "
+                f"[bold bright_white]{'STATUS':<12}[/] "
+                f"[bold bright_white]{'ID':<34}[/] "
+                f"[bold bright_white]{'DATE':<25}[/]"
+            )
+            console.print("[dim]" + "-" * 95 + "[/]")
+
+            type_colors = {
+                "benchmark_run": "cyan",
+                "benchmark_experiment": "blue",
+                "analysis": "magenta",
+                "orchestration": "bright_cyan",
+            }
+
+            status_colors = {
+                "completed": "green",
+                "failed": "red",
+                "running": "yellow",
+                "queued": "dim",
+            }
+
+            for report in reports:
+                timestamp = report.get("timestamp") or "-"
+
+                if isinstance(timestamp, (int, float)):
+                    from datetime import datetime
+                    timestamp = datetime.fromtimestamp(
+                        timestamp
+                    ).astimezone().isoformat(timespec="seconds")
+
+                report_type = str(report["type"])
+                status = str(report["status"] or "-")
+                report_id = str(report["id"] or "-")
+
+                type_color = type_colors.get(report_type, "white")
+                status_color = status_colors.get(status, "white")
+
+                console.print(
+                    f"[{type_color}]{report_type:<22}[/] "
+                    f"[{status_color}]{status:<12}[/] "
+                    f"[bold]{report_id:<34}[/] "
+                    f"[dim]{str(timestamp):<25}[/]"
+                )
+
+            console.print(f"\n[bold green]{len(reports)}[/] report(s) found.\n")
+            return
+
+        if args.reports_command == "show":
+            reports = discover_reports(args.runs_dir)
+            matches = [
+                report for report in reports
+                if report["id"] == args.report_id
+                and report["type"] in {
+                    "benchmark_run",
+                    "benchmark_experiment",
+                }
+            ]
+
+            if args.report_type:
+                matches = [
+                    report for report in matches
+                    if report["type"] == args.report_type
+                ]
+
+            if not matches:
+                parser.error(f"No benchmark report found with ID: {args.report_id}")
+
+            if len(matches) > 1:
+                parser.error(
+                    "Report ID is ambiguous; specify --type "
+                    "(benchmark_run or benchmark_experiment)"
+                )
+
+            report = matches[0]
+
+            try:
+                if report["type"] == "benchmark_experiment":
+                    display_experiment_artifacts(
+                        runs_dir=args.runs_dir,
+                        experiment_id=args.report_id,
+                        full=args.full,
+                    )
+                else:
+                    display_run_artifacts(
+                        runs_dir=args.runs_dir,
+                        run_id=args.report_id,
+                        full=args.full,
+                    )
+            except ValueError as exc:
+                parser.error(str(exc))
+
+            return
+
+        if args.reports_command == "export":
+            if args.report_type in {"archive", "comparison"}:
+                if args.report_id:
+                    parser.error(
+                        f"--type {args.report_type} does not accept a report ID"
+                    )
+
+                if args.report_type == "comparison":
+                    if args.format != "csv":
+                        parser.error(
+                            "Comparison exports currently support CSV only"
+                        )
+
+                    output_path = export_comparison_csv(
+                        runs_dir=args.runs_dir,
+                        output_path=args.output,
+                    )
+                else:
+                    exporters = {
+                        "json": export_json_report,
+                        "html": export_html_report,
+                        "txt": export_txt_report,
+                        "csv": export_csv_report,
+                    }
+
+                    output_path = exporters[args.format](
+                        runs_dir=args.runs_dir,
+                        output_path=args.output,
+                    )
+
+                print(
+                    f"{args.report_type.title()} report exported to: "
+                    f"{output_path}"
+                )
+                return
+
+            if not args.report_id:
+                parser.error(
+                    f"--type {args.report_type} requires a report ID"
+                )
+
+            if args.format != "json":
+                parser.error(
+                    "Individual benchmark reports currently support JSON only"
+                )
+
+            try:
+                output_path = export_individual_json_report(
+                    runs_dir=args.runs_dir,
+                    report_id=args.report_id,
+                    report_type=args.report_type,
+                    output_path=args.output,
+                )
+            except ValueError as exc:
+                parser.error(str(exc))
+
+            print(
+                f"{args.report_type.replace('_', ' ').title()} "
+                f"exported to: {output_path}"
+            )
+            return
 
     if args.export and not args.archive:
         parser.error("--export requires --archive")
@@ -238,12 +518,18 @@ def main():
         if not args.control:
             parser.error("--control is required with --experiment")
 
+        try:
+            args.skill = resolve_skill_path(args.skill)
+            args.control = resolve_control_path(args.control)
+        except FileNotFoundError as exc:
+            parser.error(str(exc))
+
         if args.repetitions < 1:
             parser.error("--repetitions must be at least 1")
         if args.parallel < 1:
-            parser.error("--parallel must be at least 1")    
+            parser.error("--parallel must be at least 1")
         if args.provider_limit is not None and args.provider_limit < 1:
-            parser.error("--provider-limit must be at least 1")    
+            parser.error("--provider-limit must be at least 1")
 
     # --------------------------------------------------------
     # Report-only commands
@@ -256,6 +542,7 @@ def main():
             "json": export_json_report,
             "html": export_html_report,
             "txt": export_txt_report,
+            "csv": export_csv_report,
         }
 
         if args.export:
@@ -333,6 +620,14 @@ def main():
             "--provider is required unless using a report-only command"
         )
 
+    # Resolve and load the benchmark task.
+    try:
+        args.task = resolve_task_path(args.task)
+    except FileNotFoundError as exc:
+        parser.error(str(exc))
+
+    task = load_task(args.task)    
+
         # Initialize the selected provider.
     adapters = {
         "groq": GroqAdapter,
@@ -378,8 +673,6 @@ def main():
                 "Run with --list-models to see available models."
             )
 
-    # Load the benchmark task.
-    task = load_task(args.task)
 
     # Display the Tameshi startup dashboard.
     display_startup(

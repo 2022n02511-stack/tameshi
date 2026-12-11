@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "project_root": ".",
+  "execution": {
+    "parallel": 3,
+    "provider_limits": {}
+  },
+  "shared_files": [],
+  "agents": [
+    {
+      "id": "code-reviewer",
+      "provider": "groq",
+      "model": "YOUR_MODEL_ID",
+      "role": "reviewer",
+      "task": "Review the project files for bugs, correctness issues, and potential improvements. Report findings with file paths and explanations.",
+      "permissions": "read_only",
+      "workspace": {
+        "mode": "isolated"
+      },
+      "files": ["."]
+    }
+  ]
+}

@@ -1,5 +1,7 @@
+
 import os
 from time import perf_counter
+
 from google.genai import errors as genai_errors
 from google import genai
 from google.genai import types
@@ -12,9 +14,9 @@ from skilltest.adapters.base import (
 from skilltest.tool_registry import (
     TOOL_DEFINITIONS,
     execute_registered_tool,
+    get_tool_definitions,
 )
 from skilltest.adapters.retry import retry_api_call
-
 
 
 def classify_gemini_error(error):
@@ -39,11 +41,13 @@ def classify_gemini_error(error):
     return "agent_error"
 
 
+def convert_tools_to_gemini(tool_definitions=None):
+    if tool_definitions is None:
+        tool_definitions = TOOL_DEFINITIONS
 
-def convert_tools_to_gemini():
     declarations = []
 
-    for tool in TOOL_DEFINITIONS:
+    for tool in tool_definitions:
         properties = {}
         required = []
 
@@ -75,10 +79,11 @@ def convert_tools_to_gemini():
 
 class GeminiAdapter:
     def __init__(
-    self,
-    model: str = "gemini-3.1-flash-lite",
-    max_tool_calls: int = 10,
-):
+        self,
+        model: str = "gemini-3.1-flash-lite",
+        max_tool_calls: int = 10,
+        tool_profile: str = "full",
+    ):
         if max_tool_calls < 0:
             raise ValueError("max_tool_calls cannot be negative")
 
@@ -96,11 +101,14 @@ class GeminiAdapter:
             ),
         )
         self.model = model
-        self.tools = convert_tools_to_gemini()
         self.max_tool_calls = max_tool_calls
+        self.tool_profile = tool_profile
+        self.tool_definitions = get_tool_definitions(tool_profile)
+        self.valid_tool_names = {
+            tool["name"] for tool in self.tool_definitions
+        }
+        self.tools = convert_tools_to_gemini(self.tool_definitions)
 
-    
-    
     def list_models(self) -> list[str]:
         """Return Gemini models that support content generation."""
         models = []
@@ -119,8 +127,6 @@ class GeminiAdapter:
                 models.append(name.removeprefix("models/"))
 
         return sorted(set(models))
-
-    
 
     def run(self, task: AgentTask) -> AgentResult:
         started_at = perf_counter()
@@ -213,17 +219,16 @@ class GeminiAdapter:
                         tool_calls_used += 1
 
                         try:
-                            valid_tool_names = {
-                                tool["name"] for tool in TOOL_DEFINITIONS
-                            }
-
-                            if tool_name not in valid_tool_names:
-                                raise ValueError(f"Unknown tool name: {tool_name}")
+                            if tool_name not in self.valid_tool_names:
+                                raise ValueError(
+                                    f"Unknown tool name: {tool_name}"
+                                )
 
                             result = execute_registered_tool(
                                 tool_name,
                                 arguments,
                                 task.workspace,
+                                tool_profile=self.tool_profile,
                             )
 
                             function_result = {

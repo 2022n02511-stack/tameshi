@@ -1,0 +1,584 @@
+
+import argparse
+import json
+from pathlib import Path
+
+from skilltest.paths import get_default_runs_dir, get_resource_path
+from skilltest.task_loader import load_task
+from skilltest.comparison_report import (
+    display_comparison,
+    export_comparison_csv,
+)
+from skilltest.orchestration.analysis_manifest import (
+    load_analysis_manifest,
+)
+from skilltest.orchestration.analysis_runner import (
+    AnalysisAgentExecution,
+    AnalysisRunResult,
+    run_analysis_agents,
+)
+from skilltest.orchestration.dashboard import AgentDashboard
+from skilltest.orchestration.models import AgentConfig
+from skilltest.orchestration.runner import run_agents
+from skilltest.orchestration.report_dashboard import (
+    display_orchestration_report,
+)
+from skilltest.orchestration.report_export import (
+    export_orchestration_json,
+    export_orchestration_html,
+    export_orchestration_txt,
+    export_orchestration_csv,
+)
+from skilltest.orchestration.analysis_report_export import (
+    export_analysis_json,
+    export_analysis_html,
+    export_analysis_txt,
+    export_analysis_csv,
+)
+from skilltest.orchestration.analysis_report_dashboard import (
+    display_analysis_report,
+)
+
+def initialize_agents_config(output_path="agents.json", force=False):
+    output_path = Path(output_path).expanduser()
+
+    if output_path.exists() and not force:
+        raise FileExistsError(
+            f"{output_path} already exists. "
+            "Use --force to overwrite it."
+        )
+
+    template_path = get_resource_path("agents.example.json")
+
+    if not template_path.is_file():
+        raise FileNotFoundError(
+            "Bundled agents.example.json template was not found."
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        template_path.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    return output_path
+
+def run_agents_with_dashboard(
+    configs,
+    *,
+    mode,
+    parallel=3,
+    runs_dir=None,
+    provider_limits=None,
+):
+    dashboard = AgentDashboard()
+
+    with dashboard:
+        result = run_agents(
+            configs,
+            mode=mode,
+            parallel=parallel,
+            runs_dir=runs_dir,
+            provider_limits=provider_limits,
+            on_update=dashboard,
+        )
+
+        dashboard.finalize()
+
+    return result
+
+
+def resolve_task(task_value):
+    """Resolve a bundled task ID or a custom task directory."""
+    candidate = Path(task_value).expanduser()
+
+    if not candidate.exists():
+        candidate = get_resource_path("tasks", task_value)
+
+    if not candidate.is_dir():
+        raise ValueError(f"Task directory not found: {task_value}")
+
+    return load_task(candidate)
+
+
+def parse_agent(value):
+    """Parse provider:model."""
+    parts = value.split(":", 1)
+
+    if len(parts) != 2 or not all(part.strip() for part in parts):
+        raise argparse.ArgumentTypeError(
+            "Agent must use provider:model format"
+        )
+
+    return parts[0].strip().lower(), parts[1].strip()
+
+
+def parse_assignment(value):
+    """Parse provider:model:task."""
+    parts = value.split(":", 2)
+
+    if len(parts) != 3 or not all(part.strip() for part in parts):
+        raise argparse.ArgumentTypeError(
+            "Assignment must use provider:model:task format"
+        )
+
+    return (
+        parts[0].strip().lower(),
+        parts[1].strip(),
+        parts[2].strip(),
+    )
+
+
+def parse_provider_limit(value):
+    """Parse provider=limit."""
+    try:
+        provider, limit = value.split("=", 1)
+        limit = int(limit)
+
+        if not provider.strip() or limit < 1:
+            raise ValueError
+
+        return provider.strip().lower(), limit
+
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "Provider limit must use provider=positive_integer format"
+        )
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="tameshi-agents",
+        description="Run multiple AI agents concurrently.",
+    )
+
+    subparsers = parser.add_subparsers(
+        dest="mode",
+        required=True,
+    )
+
+    export_parser = subparsers.add_parser(
+        "export",
+        help="Export an existing orchestration report",
+    )
+
+    export_parser.add_argument(
+        "--report",
+        required=True,
+        type=Path,
+        help="Path to an existing orchestration report JSON file",
+    )
+
+    export_parser.add_argument(
+        "--format",
+        required=True,
+        choices=["json", "html", "txt", "csv"],
+        help="Export format",
+    )
+
+    export_parser.add_argument(
+        "--output",
+        type=Path,
+        help="Optional output file path",
+    )
+
+    init = subparsers.add_parser(
+        "init",
+        help="Create a starter agents.json configuration.",
+    )
+
+    init.add_argument(
+        "--output",
+        default="agents.json",
+        help="Output configuration path (default: agents.json).",
+    )
+
+    init.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing configuration.",
+    )
+
+    compare = subparsers.add_parser(
+        "compare",
+        help="Compare benchmark results across providers and models.",
+    )
+
+    compare.add_argument(
+        "--export",
+        choices=["csv"],
+        default=None,
+        help="Export comparison results as CSV.",
+    )
+
+    compare.add_argument(
+        "--output",
+        default=None,
+        help="Optional output CSV path.",
+    )
+
+    compare.add_argument(
+        "--provider",
+        default=None,
+        help="Filter results by provider.",
+    )
+
+    compare.add_argument(
+        "--model",
+        default=None,
+        help="Filter results by model.",
+    )
+
+    compare.add_argument(
+        "--runs-dir",
+        default=None,
+        help="Directory containing benchmark results.",
+    )
+
+    analysis = subparsers.add_parser(
+        "run",
+        help="Run read-only multi-file agent analysis from a JSON manifest.",
+    )
+
+    analysis.add_argument(
+        "--config",
+        required=True,
+        help="Path to the JSON analysis manifest.",
+    )
+
+    analysis.add_argument(
+        "--runs-dir",
+        default=None,
+        help="Directory for analysis results.",
+    )
+
+    analysis.add_argument(
+        "--provider-limit",
+        action="append",
+        type=parse_provider_limit,
+        default=[],
+        metavar="PROVIDER=LIMIT",
+        help="Limit concurrent agents for a provider. Can be repeated.",
+    )
+
+    same_task = subparsers.add_parser(
+        "same-task",
+        help="Run multiple agents against the same task.",
+    )
+
+    same_task.add_argument(
+        "--task",
+        required=True,
+        help="Task ID or custom task directory.",
+    )
+
+    same_task.add_argument(
+        "--agent",
+        action="append",
+        required=True,
+        metavar="PROVIDER:MODEL",
+        help="Agent configuration. Can be repeated.",
+    )
+
+    different_tasks = subparsers.add_parser(
+        "different-tasks",
+        help="Assign a different task to each agent.",
+    )
+
+    different_tasks.add_argument(
+        "--assignment",
+        action="append",
+        required=True,
+        metavar="PROVIDER:MODEL:TASK",
+        help="Agent assignment. Can be repeated.",
+    )
+
+    for command in (same_task, different_tasks):
+        command.add_argument(
+            "--parallel",
+            type=int,
+            default=3,
+            help="Maximum number of concurrently running agents.",
+        )
+
+        command.add_argument(
+            "--max-tool-calls",
+            type=int,
+            default=10,
+            help="Maximum tool calls allowed per agent.",
+        )
+
+        command.add_argument(
+            "--runs-dir",
+            default=None,
+            help="Directory for benchmark results.",
+        )
+
+        command.add_argument(
+            "--provider-limit",
+            action="append",
+            type=parse_provider_limit,
+            default=[],
+            metavar="PROVIDER=LIMIT",
+            help="Limit concurrent agents for a provider. Can be repeated.",
+        )
+
+    return parser
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+
+    if args.mode == "init":
+        try:
+            output_path = initialize_agents_config(
+                args.output,
+                force=args.force,
+            )
+        except Exception as error:
+            parser.error(str(error))
+
+        print(f"Created agent configuration: {output_path}")
+        print("Edit the provider, model, task, and files before running it.")
+        return 0
+
+    if args.mode == "export":
+        try:
+            with Path(args.report).expanduser().open(
+                "r", encoding="utf-8"
+            ) as file:
+                report_data = json.load(file)
+
+            report_type = report_data.get("report_type")
+
+            exporters = {
+                "orchestration": {
+                    "json": export_orchestration_json,
+                    "html": export_orchestration_html,
+                    "txt": export_orchestration_txt,
+                    "csv": export_orchestration_csv,
+                },
+                "analysis": {
+                    "json": export_analysis_json,
+                    "html": export_analysis_html,
+                    "txt": export_analysis_txt,
+                    "csv": export_analysis_csv,
+                },
+            }
+
+            if report_type not in exporters:
+                raise ValueError(
+                    f"Unsupported report type: {report_type!r}"
+                )
+
+            output = exporters[report_type][args.format](
+                args.report,
+                output_path=args.output,
+            )
+            print(f"Report exported: {output}")
+            return 0
+
+        except Exception as error:
+            parser.error(
+                f"Could not export report: "
+                f"{type(error).__name__}: {error}"
+            )
+
+    if args.mode == "compare":
+        runs_dir = (
+            Path(args.runs_dir).expanduser()
+            if args.runs_dir
+            else get_default_runs_dir()
+        )
+
+        if args.export == "csv":
+            output_path = export_comparison_csv(
+                runs_dir=runs_dir,
+                provider=args.provider,
+                model=args.model,
+                output_path=args.output,
+            )
+            print(f"Comparison CSV exported to: {output_path}")
+        else:
+            display_comparison(
+                runs_dir=runs_dir,
+                provider=args.provider,
+                model=args.model,
+            )
+
+        return 0
+
+    if args.mode == "run":
+        try:
+            manifest = load_analysis_manifest(args.config)
+
+            result = run_analysis_agents(
+                manifest,
+                output_dir=(
+                    Path(args.runs_dir).expanduser()
+                    if args.runs_dir
+                    else None
+                ),
+                provider_limits={
+                    **getattr(manifest, "provider_limits", {}),
+                    **dict(args.provider_limit),
+                },
+            )
+
+        except KeyboardInterrupt:
+            print("\nAnalysis interrupted.")
+            return 130
+
+        except Exception as error:
+            parser.error(str(error))
+
+        failed = sum(
+            agent.status == "failed"
+            for agent in result.agents
+        )
+
+        completed = sum(
+            agent.status == "completed"
+            for agent in result.agents
+        )
+
+        print(
+            f"\nAnalysis complete: {completed} completed, {failed} failed."
+        )
+
+        summary_path = result.results_dir / "summary.json"
+
+        if summary_path.is_file():
+            with summary_path.open(encoding="utf-8") as file:
+                summary = json.load(file)
+
+            display_analysis_report(summary)
+        else:
+            print("\nAnalysis finished, but no summary report was found.")
+
+            for agent in result.agents:
+                print(f"\n[{agent.agent_id}] {agent.status}")
+
+                if agent.response:
+                    print(agent.response)
+
+                if agent.error:
+                    print(f"Error: {agent.error}")
+
+        print(f"\nResults directory: {result.results_dir}")
+
+        if result.summary_error:
+            print(
+                f"Warning: Failed to save run summary: "
+                f"{result.summary_error}"
+            )
+
+        return 1 if failed or result.summary_error else 0
+
+    if args.parallel < 1:
+        parser.error("--parallel must be at least 1")
+
+    if args.max_tool_calls < 0:
+        parser.error("--max-tool-calls cannot be negative")
+
+    provider_limits = dict(args.provider_limit)
+
+    if args.mode == "same-task":
+        try:
+            task = resolve_task(args.task)
+        except Exception as error:
+            parser.error(str(error))
+
+        try:
+            agents = [parse_agent(value) for value in args.agent]
+        except argparse.ArgumentTypeError as error:
+            parser.error(str(error))
+
+        configs = [
+            AgentConfig(
+                provider=provider,
+                model=model,
+                task=task,
+                max_tool_calls=args.max_tool_calls,
+            )
+            for provider, model in agents
+        ]
+
+        mode = "same_task"
+
+    else:
+        configs = []
+
+        try:
+            assignments = [
+                parse_assignment(value)
+                for value in args.assignment
+            ]
+
+            for provider, model, task_value in assignments:
+                task = resolve_task(task_value)
+
+                configs.append(
+                    AgentConfig(
+                        provider=provider,
+                        model=model,
+                        task=task,
+                        max_tool_calls=args.max_tool_calls,
+                    )
+                )
+
+        except Exception as error:
+            parser.error(str(error))
+
+        mode = "different_tasks"
+
+    try:
+        result = run_agents_with_dashboard(
+            configs,
+            mode=mode,
+            parallel=args.parallel,
+            runs_dir=(
+                Path(args.runs_dir).expanduser()
+                if args.runs_dir
+                else get_default_runs_dir()
+            ),
+            provider_limits=provider_limits,
+        )
+
+    except KeyboardInterrupt:
+        print("\nOrchestration interrupted.")
+        return 130
+
+    if result.report_file is not None:
+        try:
+            with result.report_file.open(
+                "r",
+                encoding="utf-8",
+            ) as file:
+                report = json.load(file)
+
+            display_orchestration_report(report)
+
+        except Exception as error:
+            print(
+                "Warning: Could not display orchestration report: "
+                f"{type(error).__name__}: {error}"
+            )
+
+    if result.report_error:
+        print(
+            "Warning: Could not save orchestration report: "
+            f"{result.report_error}"
+        )
+
+    failed = sum(
+        agent.status == "failed"
+        for agent in result.agents
+    )
+
+    return 1 if failed or result.report_error else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
