@@ -462,3 +462,135 @@ def test_export_csv_report_handles_missing_values(tmp_path, monkeypatch):
     assert rows[0]["provider"] == ""
     assert rows[0]["total_tokens"] == ""
     assert rows[0]["duration_seconds"] == ""
+
+def test_build_run_report_export(tmp_path, monkeypatch):
+    record = {
+        "run_id": "run-1",
+        "_result_file": None,
+        "agent_result": {"response": "Completed"},
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda *args, **kwargs: {
+            "runs": {"run-1": record},
+            "experiments": [],
+        },
+    )
+
+    result = exporter.build_run_report_export(tmp_path, "run-1")
+
+    assert result["report_type"] == "benchmark_run"
+    assert result["run"]["record"]["run_id"] == "run-1"
+    assert result["run"]["artifacts"]["agent_response"]["content"] == "Completed"
+
+
+def test_build_run_report_export_rejects_unknown_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda *args, **kwargs: {"runs": {}, "experiments": []},
+    )
+
+    import pytest
+
+    with pytest.raises(ValueError, match="Benchmark run not found"):
+        exporter.build_run_report_export(tmp_path, "missing")
+
+
+def test_build_experiment_report_export(tmp_path, monkeypatch):
+    experiment_dir = tmp_path / "experiments" / "experiment-1"
+    experiment_dir.mkdir(parents=True)
+
+    metadata = {"experiment_id": "experiment-1"}
+    manifest = {"status": "completed"}
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps(metadata),
+        encoding="utf-8",
+    )
+    (experiment_dir / "experiment_manifest.json").write_text(
+        json.dumps(manifest),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda *args, **kwargs: {
+            "runs": {
+                "run-1": {
+                    "run_id": "run-1",
+                    "_experiment_id": "experiment-1",
+                    "_result_file": None,
+                },
+            },
+            "experiments": [
+                {"id": "experiment-1", "run_count": 1},
+            ],
+        },
+    )
+
+    result = exporter.build_experiment_report_export(
+        tmp_path,
+        "experiment-1",
+    )
+
+    assert result["report_type"] == "benchmark_experiment"
+    assert result["summary"]["id"] == "experiment-1"
+    assert result["artifacts"]["experiment"]["data"] == metadata
+    assert result["artifacts"]["manifest"]["data"] == manifest
+    assert len(result["runs"]) == 1
+    assert result["runs"][0]["record"]["run_id"] == "run-1"
+
+
+def test_build_experiment_report_export_rejects_unknown_id(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda *args, **kwargs: {
+            "runs": {},
+            "experiments": [],
+        },
+    )
+
+    import pytest
+
+    with pytest.raises(ValueError, match="Benchmark experiment not found"):
+        exporter.build_experiment_report_export(tmp_path, "missing")
+
+
+def test_export_individual_json_report_writes_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_run_report_export",
+        lambda *args, **kwargs: {
+            "report_type": "benchmark_run",
+            "run": {"record": {"run_id": "run-1"}},
+        },
+    )
+
+    output = exporter.export_individual_json_report(
+        tmp_path,
+        "run-1",
+        "benchmark_run",
+    )
+
+    assert output == tmp_path / "reports" / "runs" / "run-1.json"
+    data = json.loads(output.read_text(encoding="utf-8"))
+    assert data["run"]["record"]["run_id"] == "run-1"
+
+
+def test_export_individual_json_report_rejects_unsupported_type(tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError, match="Unsupported individual report type"):
+        exporter.export_individual_json_report(
+            tmp_path,
+            "report-1",
+            "archive",
+        )

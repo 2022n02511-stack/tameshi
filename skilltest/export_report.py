@@ -206,6 +206,90 @@ def load_experiment_artifacts(runs_root, experiment_id):
 
     return result
 
+def build_run_report_export(runs_dir, run_id):
+    """Build a complete export payload for one benchmark run."""
+    archive = discover_archive(runs_dir)
+    record = archive.get("runs", {}).get(str(run_id))
+
+    if record is None:
+        raise ValueError(f"Benchmark run not found: {run_id}")
+
+    return {
+        "schema_version": 1,
+        "report_type": "benchmark_run",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "run": build_run_export(record, runs_dir),
+    }
+
+
+def build_experiment_report_export(runs_dir, experiment_id):
+    """Build a complete export payload for one benchmark experiment."""
+    archive = discover_archive(runs_dir)
+
+    experiment = next(
+        (
+            item for item in archive.get("experiments", [])
+            if str(item.get("id")) == str(experiment_id)
+        ),
+        None,
+    )
+
+    if experiment is None:
+        raise ValueError(
+            f"Benchmark experiment not found: {experiment_id}"
+        )
+
+    runs = [
+        build_run_export(record, runs_dir)
+        for record in archive.get("runs", {}).values()
+        if str(record.get("_experiment_id")) == str(experiment_id)
+    ]
+
+    return {
+        "schema_version": 1,
+        "report_type": "benchmark_experiment",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "summary": experiment,
+        "artifacts": load_experiment_artifacts(
+            runs_dir,
+            experiment_id,
+        ),
+        "runs": runs,
+    }
+
+def export_individual_json_report(
+    runs_dir,
+    report_id,
+    report_type,
+    output_path=None,
+):
+    """Export one benchmark run or experiment as JSON."""
+    root = Path(runs_dir)
+
+    if report_type == "benchmark_run":
+        data = build_run_report_export(root, report_id)
+        default_name = f"{report_id}.json"
+        report_folder = "runs"
+    elif report_type == "benchmark_experiment":
+        data = build_experiment_report_export(root, report_id)
+        default_name = f"{report_id}.json"
+        report_folder = "experiments"
+    else:
+        raise ValueError(f"Unsupported individual report type: {report_type}")
+
+    if output_path is None:
+        output_path = (
+            root / "reports" / report_folder / default_name
+        )
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    return output_path
 
 def build_archive_export(runs_dir, provider=None, model=None):
     """Build the complete machine-readable archive export."""

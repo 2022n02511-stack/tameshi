@@ -17,7 +17,8 @@ from skilltest.export_report import (
     export_json_report,
     export_html_report,
     export_txt_report,
-    export_csv_report
+    export_csv_report,
+    export_individual_json_report
 )
 
 from skilltest.artifact_report import (
@@ -412,9 +413,31 @@ def main():
                 )
                 return
 
-            parser.error(
-                "Individual benchmark report exports are not implemented yet"
+            if not args.report_id:
+                parser.error(
+                    f"--type {args.report_type} requires a report ID"
+                )
+
+            if args.format != "json":
+                parser.error(
+                    "Individual benchmark reports currently support JSON only"
+                )
+
+            try:
+                output_path = export_individual_json_report(
+                    runs_dir=args.runs_dir,
+                    report_id=args.report_id,
+                    report_type=args.report_type,
+                    output_path=args.output,
+                )
+            except ValueError as exc:
+                parser.error(str(exc))
+
+            print(
+                f"{args.report_type.replace('_', ' ').title()} "
+                f"exported to: {output_path}"
             )
+            return
 
     if args.export and not args.archive:
         parser.error("--export requires --archive")

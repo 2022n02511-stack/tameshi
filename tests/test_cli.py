@@ -197,3 +197,125 @@ def test_reports_show_ambiguous_id_requires_type(monkeypatch):
         cli.main()
 
     assert exc.value.code == 2
+
+def test_reports_export_benchmark_run(monkeypatch, capsys):
+    export = MagicMock(return_value="/tmp/run.json")
+    monkeypatch.setattr(cli, "export_individual_json_report", export)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", "run-123",
+            "--type", "benchmark_run",
+            "--format", "json",
+            "--runs-dir", "/tmp/runs",
+        ],
+    )
+
+    cli.main()
+
+    export.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        report_id="run-123",
+        report_type="benchmark_run",
+        output_path=None,
+    )
+    assert "/tmp/run.json" in capsys.readouterr().out
+
+
+def test_reports_export_archive(monkeypatch):
+    export = MagicMock(return_value="/tmp/archive.json")
+    monkeypatch.setattr(cli, "export_json_report", export)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export",
+            "--type", "archive",
+            "--format", "json",
+            "--runs-dir", "/tmp/runs",
+        ],
+    )
+
+    cli.main()
+
+    export.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        output_path=None,
+    )
+
+
+def test_reports_export_comparison(monkeypatch):
+    export = MagicMock(return_value="/tmp/comparison.csv")
+    monkeypatch.setattr(cli, "export_comparison_csv", export)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export",
+            "--type", "comparison",
+            "--format", "csv",
+            "--runs-dir", "/tmp/runs",
+        ],
+    )
+
+    cli.main()
+
+    export.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        output_path=None,
+    )
+
+
+def test_reports_export_rejects_unsupported_individual_format(monkeypatch):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", "run-123",
+            "--type", "benchmark_run",
+            "--format", "html",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+
+
+def test_reports_export_rejects_unsupported_comparison_format(monkeypatch):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export",
+            "--type", "comparison",
+            "--format", "json",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2    
+
+
+def test_reports_export_individual_requires_id(monkeypatch):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export",
+            "--type", "benchmark_run",
+            "--format", "json",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2    
