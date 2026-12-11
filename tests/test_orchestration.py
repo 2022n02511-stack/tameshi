@@ -150,6 +150,39 @@ def test_agent_failure_does_not_stop_other_agents(
     assert result.agents[1].status == "completed"
 
 
+
+def test_missing_api_key_is_sanitized_in_orchestration(
+    monkeypatch,
+    tmp_path,
+):
+    class MissingKeyAdapter:
+        def __init__(self, model, max_tool_calls=10):
+            raise RuntimeError(
+                "OPENAI_API_KEY environment variable is not set"
+            )
+
+    monkeypatch.setitem(
+        orchestration_runner.ADAPTERS,
+        "openai",
+        MissingKeyAdapter,
+    )
+
+    result = orchestration_runner.run_agents(
+        [AgentConfig("openai", "test-model", make_task())],
+        mode="same_task",
+        parallel=1,
+        runs_dir=tmp_path,
+    )
+
+    agent = result.agents[0]
+    assert agent.status == "failed"
+    assert agent.failure_category == "configuration_error"
+    assert agent.error == (
+        "The provider or adapter configuration is invalid."
+    )
+    assert "OPENAI_API_KEY" not in agent.error
+
+
 def test_provider_limit_restricts_concurrency(
     monkeypatch,
     tmp_path,

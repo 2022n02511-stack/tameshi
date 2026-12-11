@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from datetime import datetime, timezone
 from skilltest.adapters.base import AgentTask
+from skilltest.adapters.errors import classify_common_error, safe_error_message
 from skilltest.orchestration.analysis_manifest import AnalysisManifest
 from skilltest.orchestration.analysis_workspace import (
     create_agent_workspace,
@@ -25,6 +26,7 @@ class AnalysisAgentExecution:
     status: str = "queued"
     response: str | None = None
     error: str | None = None
+    failure_category: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
@@ -146,6 +148,7 @@ def run_analysis_agents(
 
                 execution.response = result.response
                 execution.error = result.error
+                execution.failure_category = getattr(result, "failure_category", None)
                 execution.input_tokens = result.input_tokens
                 execution.output_tokens = result.output_tokens
                 execution.total_tokens = result.total_tokens
@@ -162,10 +165,17 @@ def run_analysis_agents(
                 )
 
                 if result.success and not (result.response or "").strip():
-                    execution.error = "Agent returned an empty review."
+                    execution.error = safe_error_message("empty_response")
+                    execution.failure_category = "empty_response"
 
         except Exception as error:
-            execution.error = str(error)
+            category = classify_common_error(error)
+            execution.error = (
+                f"{type(error).__name__}: {error}"
+                if category == "agent_error"
+                else safe_error_message(category)
+            )
+            execution.failure_category = category
             execution.status = "failed"
 
         finally:
@@ -315,6 +325,7 @@ def save_run_summary(
                 "output_tokens": agent.output_tokens,
                 "total_tokens": agent.total_tokens,
                 "error": agent.error,
+                "failure_category": agent.failure_category,
                 "result_file": str(
                     results_dir / agent.agent_id / "result.json"
                 ),

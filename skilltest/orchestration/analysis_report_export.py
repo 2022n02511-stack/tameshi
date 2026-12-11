@@ -84,6 +84,7 @@ def build_analysis_text_report(report):
             f"Provider: {agent.get('provider', '')}",
             f"Model: {agent.get('model', '')}",
             f"Status: {agent.get('status', '')}",
+            f"Failure category: {agent.get('failure_category') or '—'}",
             (
                 f"Duration: {agent['duration_seconds']:.2f}s"
                 if agent.get("duration_seconds") is not None
@@ -132,6 +133,7 @@ def export_analysis_csv(report_path, output_path=None):
         "provider",
         "model",
         "status",
+        "failure_category",
         "duration_seconds",
         "input_tokens",
         "output_tokens",
@@ -164,6 +166,7 @@ def export_analysis_csv(report_path, output_path=None):
                 "provider": agent.get("provider"),
                 "model": agent.get("model"),
                 "status": agent.get("status"),
+                "failure_category": agent.get("failure_category"),
                 "duration_seconds": agent.get("duration_seconds"),
                 "input_tokens": agent.get("input_tokens"),
                 "output_tokens": agent.get("output_tokens"),
@@ -436,11 +439,12 @@ const agents = (Array.isArray(data.agents) ? data.agents : []).map((a, i) => {
     model: a.model ?? "",
     file: a.result_file ?? "",
     status: String(a.status ?? "unknown"),
+    failure_category: String(a.failure_category ?? ""),
     duration: num(a.duration_seconds),
     input: num(a.input_tokens), output: num(a.output_tokens), total: num(a.total_tokens),
     error: a.error ? String(a.error) : ""
   };
-  o.search = [o.id, o.provider, o.model, o.file, o.status, o.error].join(" ").toLowerCase();
+  o.search = [o.id, o.provider, o.model, o.file, o.status, o.failure_category, o.error].join(" ").toLowerCase();
   return o;
 });
 
@@ -571,11 +575,11 @@ const state = { q: "", provider: "", model: "", status: "", key: "id", dir: 1 };
 const open = new Set();
 const cols = [
   ["id", "Agent"], ["pm", "Provider \u00b7 model"], ["file", "Result file"],
-  ["status", "Status"], ["duration", "Time"], ["total", "Tokens"]
+  ["status", "Status"], ["failure_category", "Failure category"], ["duration", "Time"], ["total", "Tokens"]
 ];
 const getter = {
   id: r => r.id, pm: r => (r.provider + " " + r.model).trim(), file: r => r.file,
-  status: r => r.status, duration: r => r.duration, total: r => r.total
+  status: r => r.status, failure_category: r => r.failure_category, duration: r => r.duration, total: r => r.total
 };
 const descFirst = new Set(["duration", "total"]);
 
@@ -600,7 +604,7 @@ function buildDetail(r) {
   const panels = {
     Summary: () => h("dl", { class: "kv" }, [
       ["Agent", r.id], ["Provider", r.provider || NA], ["Model", r.model || NA],
-      ["Status", r.status], ["Duration", fmtDur(r.duration)],
+      ["Status", r.status], ["Failure category", r.failure_category || NA], ["Duration", fmtDur(r.duration)],
       ["Tokens in / out / total", `${fmtInt(r.input)} / ${fmtInt(r.output)} / ${fmtInt(r.total)}`],
       ["Result file", r.file || NA]
     ].map(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })])),
@@ -672,6 +676,7 @@ function renderAgents() {
       h("td", null, r.provider || NA, r.model ? h("div", { class: "mono mute", text: r.model }) : null),
       h("td", { class: "mono", title: r.file, text: r.file ? r.file.split(/[\\/]/).pop() : NA }),
       h("td", null, status(r.status)),
+      h("td", { class: "mono", text: r.failure_category || NA }),
       h("td", { class: "n", text: fmtDur(r.duration) }),
       h("td", { class: "n", text: fmtInt(r.total) }));
     const toggle = () => { open.has(r.i) ? open.delete(r.i) : open.add(r.i); renderAgents(); };

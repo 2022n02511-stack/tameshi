@@ -78,6 +78,16 @@ def test_gemini_adapter_rejects_negative_max_tool_calls(monkeypatch):
     with patch("skilltest.adapters.gemini.genai.Client"):
         with pytest.raises(
             ValueError,
-            match="max_tool_calls cannot be negative",
+            match="max_tool_calls must be a non-negative integer",
         ):
             GeminiAdapter(max_tool_calls=-1)
+
+@pytest.mark.parametrize("max_tool_calls", [True, False, 1.5, "3"])
+def test_geminiadapter_rejects_invalid_max_tool_calls(
+    monkeypatch, max_tool_calls
+):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    with pytest.raises(ValueError, match="max_tool_calls"):
+        GeminiAdapter(max_tool_calls=max_tool_calls)
+

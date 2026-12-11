@@ -102,3 +102,20 @@ def test_unknown_tool_profile_is_rejected():
 
 if __name__ == "__main__":
     test_registry()
+
+
+def test_registry_rejects_non_dictionary_arguments():
+    with TemporaryDirectory() as temp:
+        with pytest.raises(ValueError, match="dictionary"):
+            execute_registered_tool("read_file", ["file.txt"], Path(temp))
+
+
+def test_registry_rejects_unknown_tool():
+    with TemporaryDirectory() as temp:
+        with pytest.raises(ValueError, match="not allowed"):
+            execute_registered_tool("unknown_tool", {}, Path(temp))
+
+
+def test_registry_rejects_unknown_profile():
+    with pytest.raises(ValueError, match="Unknown tool profile"):
+        get_tool_definitions("invalid")

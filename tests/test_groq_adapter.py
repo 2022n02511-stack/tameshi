@@ -71,6 +71,16 @@ def test_groq_adapter_rejects_negative_max_tool_calls(monkeypatch):
     with patch("skilltest.adapters.groq.OpenAI"):
         with pytest.raises(
             ValueError,
-            match="max_tool_calls cannot be negative",
+            match="max_tool_calls must be a non-negative integer",
         ):
             GroqAdapter(max_tool_calls=-1)
+
+@pytest.mark.parametrize("max_tool_calls", [True, False, 1.5, "3"])
+def test_groqadapter_rejects_invalid_max_tool_calls(
+    monkeypatch, max_tool_calls
+):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+
+    with pytest.raises(ValueError, match="max_tool_calls"):
+        GroqAdapter(max_tool_calls=max_tool_calls)
+

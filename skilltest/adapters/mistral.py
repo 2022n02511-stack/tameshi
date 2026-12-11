@@ -6,6 +6,11 @@ from time import perf_counter
 import httpx
 
 from skilltest.adapters.retry import retry_api_call
+from skilltest.adapters.errors import (
+    classify_common_error,
+    safe_error_message,
+    safe_tool_error_message,
+)
 from mistralai.client.errors import (
     SDKError,
     HTTPValidationError,
@@ -28,53 +33,30 @@ from skilltest.tool_registry import (
 
 
 def classify_mistral_error(error):
-    message = str(error).lower()
-
     if isinstance(error, (TimeoutError, httpx.TimeoutException)):
         return "timeout"
-
     if isinstance(error, (httpx.ConnectError, httpx.NetworkError)):
         return "connection_error"
-
     if isinstance(error, NoResponseError):
         return "connection_error"
 
     response = getattr(error, "raw_response", None)
-
     if response is None:
         response = getattr(error, "response", None)
 
     if response is not None:
         status_code = getattr(response, "status_code", None)
-
+        if status_code in (401, 403):
+            return "authentication_error"
         if status_code == 429:
             return "rate_limit"
-
         if status_code is not None and status_code >= 500:
             return "server_error"
-
         if status_code is not None:
             return "provider_api_error"
 
-    if isinstance(
-        error,
-        (SDKError, HTTPValidationError, ResponseValidationError),
-    ):
+    if isinstance(error, (SDKError, HTTPValidationError, ResponseValidationError)):
         return "provider_api_error"
-
-    if "timeout" in message or "timed out" in message:
-        return "timeout"
-
-    if "unknown tool" in message or "invalid tool" in message:
-        return "invalid_tool_name"
-
-    if (
-        "tool input" in message
-        or "tool arguments" in message
-        or "malformed tool call" in message
-        or "failed to parse tool call" in message
-    ):
-        return "malformed_tool_call"
 
     if (
         type(error).__name__ == "APIConnectionError"
@@ -82,8 +64,7 @@ def classify_mistral_error(error):
     ):
         return "provider_api_error"
 
-    return "agent_error"
-
+    return classify_common_error(error)
 
 def convert_tools_to_mistral(tool_definitions=None):
     if tool_definitions is None:
@@ -138,8 +119,12 @@ class MistralAdapter:
         max_tool_calls: int = 10,
         tool_profile: str = "full",
     ):
-        if max_tool_calls < 0:
-            raise ValueError("max_tool_calls cannot be negative")
+        if (
+            isinstance(max_tool_calls, bool)
+            or not isinstance(max_tool_calls, int)
+            or max_tool_calls < 0
+        ):
+            raise ValueError("max_tool_calls must be a non-negative integer")
 
         api_key = os.environ.get("MISTRAL_API_KEY")
 
@@ -219,7 +204,15 @@ class MistralAdapter:
                 if not message.tool_calls:
                     return AgentResult(
                         response=message.content or "",
-                        success=True,
+                        success=bool((message.content or "").strip()),
+                        error=(
+                            None if (message.content or "").strip()
+                            else safe_error_message("empty_response")
+                        ),
+                        failure_category=(
+                            None if (message.content or "").strip()
+                            else "empty_response"
+                        ),
                         input_tokens=input_tokens if usage_reported else None,
                         output_tokens=output_tokens if usage_reported else None,
                         total_tokens=total_tokens if usage_reported else None,
@@ -275,7 +268,7 @@ class MistralAdapter:
                     except Exception as exc:
                         tool_result = {
                             "success": False,
-                            "error": str(exc),
+                            "error": safe_tool_error_message(exc),
                         }
 
                     tool_call_records.append(
@@ -330,7 +323,19 @@ class MistralAdapter:
 
             return AgentResult(
                 response=final_response.choices[0].message.content or "",
-                success=True,
+                success=bool(
+                    (final_response.choices[0].message.content or "").strip()
+                ),
+                error=(
+                    None
+                    if (final_response.choices[0].message.content or "").strip()
+                    else safe_error_message("empty_response")
+                ),
+                failure_category=(
+                    None
+                    if (final_response.choices[0].message.content or "").strip()
+                    else "empty_response"
+                ),
                 input_tokens=input_tokens if usage_reported else None,
                 output_tokens=output_tokens if usage_reported else None,
                 total_tokens=total_tokens if usage_reported else None,
@@ -342,7 +347,7 @@ class MistralAdapter:
             return AgentResult(
                 response="",
                 success=False,
-                error=str(exc),
+                error=safe_error_message(classify_mistral_error(exc)),
                 failure_category=classify_mistral_error(exc),
                 input_tokens=input_tokens if usage_reported else None,
                 output_tokens=output_tokens if usage_reported else None,

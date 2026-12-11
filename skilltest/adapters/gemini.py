@@ -17,29 +17,23 @@ from skilltest.tool_registry import (
     get_tool_definitions,
 )
 from skilltest.adapters.retry import retry_api_call
+from skilltest.adapters.errors import (
+    classify_common_error,
+    safe_error_message,
+    safe_tool_error_message,
+)
 
 
 def classify_gemini_error(error):
-    message = str(error).lower()
-
-    if isinstance(error, TimeoutError) or "timeout" in message or "timed out" in message:
-        return "timeout"
-
     if isinstance(error, genai_errors.APIError):
+        if error.code in (401, 403):
+            return "authentication_error"
         if error.code == 429:
             return "rate_limit"
-        if error.code >= 500:
+        if error.code is not None and error.code >= 500:
             return "server_error"
         return "provider_api_error"
-
-    if "attempted to call tool" in message or "not in request.tools" in message:
-        return "invalid_tool_name"
-
-    if "failed to parse tool call arguments" in message or "tool_use_failed" in message:
-        return "malformed_tool_call"
-
-    return "agent_error"
-
+    return classify_common_error(error)
 
 def convert_tools_to_gemini(tool_definitions=None):
     if tool_definitions is None:
@@ -84,8 +78,12 @@ class GeminiAdapter:
         max_tool_calls: int = 10,
         tool_profile: str = "full",
     ):
-        if max_tool_calls < 0:
-            raise ValueError("max_tool_calls cannot be negative")
+        if (
+            isinstance(max_tool_calls, bool)
+            or not isinstance(max_tool_calls, int)
+            or max_tool_calls < 0
+        ):
+            raise ValueError("max_tool_calls must be a non-negative integer")
 
         api_key = os.environ.get("GEMINI_API_KEY")
 
@@ -195,7 +193,15 @@ class GeminiAdapter:
                 if not function_calls:
                     return AgentResult(
                         response=response.text or "",
-                        success=True,
+                        success=bool((response.text or "").strip()),
+                        error=(
+                            None if (response.text or "").strip()
+                            else safe_error_message("empty_response")
+                        ),
+                        failure_category=(
+                            None if (response.text or "").strip()
+                            else "empty_response"
+                        ),
                         input_tokens=input_tokens if usage_reported else None,
                         output_tokens=output_tokens if usage_reported else None,
                         total_tokens=total_tokens if usage_reported else None,
@@ -239,7 +245,7 @@ class GeminiAdapter:
                         except Exception as exc:
                             function_result = {
                                 "success": False,
-                                "error": str(exc),
+                                "error": safe_tool_error_message(exc),
                             }
 
                     tool_call_records.append(
@@ -305,7 +311,15 @@ class GeminiAdapter:
 
             return AgentResult(
                 response=final_response.text or "",
-                success=True,
+                success=bool((final_response.text or "").strip()),
+                error=(
+                    None if (final_response.text or "").strip()
+                    else safe_error_message("empty_response")
+                ),
+                failure_category=(
+                    None if (final_response.text or "").strip()
+                    else "empty_response"
+                ),
                 input_tokens=input_tokens if usage_reported else None,
                 output_tokens=output_tokens if usage_reported else None,
                 total_tokens=total_tokens if usage_reported else None,
@@ -317,7 +331,7 @@ class GeminiAdapter:
             return AgentResult(
                 response="",
                 success=False,
-                error=str(exc),
+                error=safe_error_message(classify_gemini_error(exc)),
                 input_tokens=input_tokens if usage_reported else None,
                 output_tokens=output_tokens if usage_reported else None,
                 total_tokens=total_tokens if usage_reported else None,

@@ -144,6 +144,7 @@ def test_run_analysis_agent_failure(monkeypatch, tmp_path):
                 success=False,
                 response="Review failed.",
                 error="Provider error",
+                failure_category="provider_api_error",
                 input_tokens=10,
                 output_tokens=5,
                 total_tokens=15,
@@ -163,6 +164,12 @@ def test_run_analysis_agent_failure(monkeypatch, tmp_path):
     assert agent.status == "failed"
     assert agent.response == "Review failed."
     assert agent.error == "Provider error"
+    assert agent.failure_category == "provider_api_error"
+
+    saved_result = json.loads(
+        (result.results_dir / "reviewer" / "result.json").read_text()
+    )
+    assert saved_result["failure_category"] == "provider_api_error"
 
     summary = json.loads(
         (result.results_dir / "summary.json").read_text()
@@ -173,6 +180,7 @@ def test_run_analysis_agent_failure(monkeypatch, tmp_path):
     assert summary["status"] == "failed"
     assert summary["success_rate"] == 0
     assert summary["agents"][0]["error"] == "Provider error"
+    assert summary["agents"][0]["failure_category"] == "provider_api_error"
 
 
 def test_run_analysis_rejects_invalid_max_tool_calls(tmp_path):
@@ -335,3 +343,31 @@ def test_summary_save_failure_preserves_agent_results(
     assert (
         result.results_dir / "reviewer" / "result.json"
     ).is_file()
+
+
+
+def test_analysis_classifies_missing_api_key(monkeypatch, tmp_path):
+    manifest, _ = make_manifest(tmp_path)
+
+    class MissingKeyAdapter:
+        def __init__(self, **kwargs):
+            raise RuntimeError(
+                "GROQ_API_KEY environment variable is not set"
+            )
+
+    monkeypatch.setitem(ADAPTERS, "groq", MissingKeyAdapter)
+
+    result = run_analysis_agents(
+        manifest,
+        output_dir=tmp_path / "runs",
+    )
+
+    agent = result.agents[0]
+    assert agent.status == "failed"
+    assert agent.failure_category == "configuration_error"
+    assert agent.error == "The provider or adapter configuration is invalid."
+
+    saved = json.loads(
+        (result.results_dir / "summary.json").read_text()
+    )
+    assert saved["agents"][0]["failure_category"] == "configuration_error"
