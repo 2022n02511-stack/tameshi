@@ -1,6 +1,6 @@
 import json
-
-from skilltest.orchestration.analysis_manifest import load_agent_manifest
+import pytest
+from skilltest.orchestration.agent_manifest import load_agent_manifest
 
 
 def create_manifest(tmp_path, agent_overrides):
@@ -100,7 +100,6 @@ def test_rejects_unknown_dependency(tmp_path):
         {"depends_on": ["missing-agent"]},
     )
 
-    import pytest
 
     with pytest.raises(ValueError, match="unknown agent"):
         load_agent_manifest(manifest_path)
@@ -112,7 +111,6 @@ def test_rejects_self_dependency(tmp_path):
         {"depends_on": ["coding-agent"]},
     )
 
-    import pytest
 
     with pytest.raises(ValueError, match="cannot depend on itself"):
         load_agent_manifest(manifest_path)
@@ -125,7 +123,6 @@ def test_rejects_duplicate_dependencies(tmp_path):
     )
     add_second_agent(manifest_path)
 
-    import pytest
 
     with pytest.raises(ValueError, match="duplicate dependencies"):
         load_agent_manifest(manifest_path)
@@ -178,7 +175,6 @@ def test_rejects_direct_dependency_cycle(tmp_path):
         "another-agent": ["coding-agent"],
     })
 
-    import pytest
 
     with pytest.raises(ValueError, match="Circular dependency"):
         load_agent_manifest(manifest_path)
@@ -194,7 +190,6 @@ def test_rejects_indirect_dependency_cycle(tmp_path):
         "agent-c": ["coding-agent"],
     })
 
-    import pytest
 
     with pytest.raises(ValueError, match="Circular dependency"):
         load_agent_manifest(manifest_path)
@@ -206,7 +201,6 @@ def test_rejects_invalid_permissions(tmp_path):
         {"permissions": "admin"},
     )
 
-    import pytest
 
     with pytest.raises(ValueError, match="Invalid permissions"):
         load_agent_manifest(manifest_path)
@@ -218,7 +212,42 @@ def test_rejects_invalid_workspace_mode(tmp_path):
         {"workspace": {"mode": "global"}},
     )
 
-    import pytest
 
     with pytest.raises(ValueError, match="Invalid workspace mode"):
         load_agent_manifest(manifest_path)
+
+def test_rejects_duplicate_provider_limits_after_normalization(tmp_path):
+    manifest_path = create_manifest(tmp_path, {})
+
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data["execution"]["provider_limits"] = {
+        "Groq": 2,
+        "groq": 5,
+    }
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+
+
+    with pytest.raises(ValueError, match="Duplicate provider limit"):
+        load_agent_manifest(manifest_path)
+
+def test_normalizes_dependency_ids(tmp_path):
+    manifest_path = create_manifest(
+        tmp_path,
+        {"depends_on": [" another-agent "]},
+    )
+    add_second_agent(manifest_path)
+
+    manifest = load_agent_manifest(manifest_path)
+
+    assert manifest.agents[0].depends_on == ["another-agent"]
+
+
+def test_normalizes_provider_names(tmp_path):
+    manifest_path = create_manifest(
+        tmp_path,
+        {"provider": "GROQ"},
+    )
+
+    manifest = load_agent_manifest(manifest_path)
+
+    assert manifest.agents[0].provider == "groq"
