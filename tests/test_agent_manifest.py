@@ -198,3 +198,27 @@ def test_rejects_indirect_dependency_cycle(tmp_path):
 
     with pytest.raises(ValueError, match="Circular dependency"):
         load_agent_manifest(manifest_path)
+
+
+def test_rejects_invalid_permissions(tmp_path):
+    manifest_path = create_manifest(
+        tmp_path,
+        {"permissions": "admin"},
+    )
+
+    import pytest
+
+    with pytest.raises(ValueError, match="Invalid permissions"):
+        load_agent_manifest(manifest_path)
+
+
+def test_rejects_invalid_workspace_mode(tmp_path):
+    manifest_path = create_manifest(
+        tmp_path,
+        {"workspace": {"mode": "global"}},
+    )
+
+    import pytest
+
+    with pytest.raises(ValueError, match="Invalid workspace mode"):
+        load_agent_manifest(manifest_path)

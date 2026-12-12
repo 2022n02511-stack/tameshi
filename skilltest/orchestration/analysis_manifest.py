@@ -170,6 +170,12 @@ def load_agent_manifest(manifest_path):
             f"{field_name}.permissions",
         ).lower()
 
+        if permissions not in {"read_only", "read_write"}:
+            raise ValueError(
+                f"Invalid permissions '{permissions}' for agent "
+                f"'{agent_id}'. Supported values: read_only, read_write."
+            )
+
         workspace = raw_agent.get(
             "workspace",
             {"mode": "isolated"},
@@ -184,6 +190,13 @@ def load_agent_manifest(manifest_path):
             workspace.get("mode", "isolated"),
             f"{field_name}.workspace.mode",
         ).lower()
+
+
+        if workspace_mode not in {"isolated", "shared"}:
+            raise ValueError(
+                f"Invalid workspace mode '{workspace_mode}' for agent "
+                f"'{agent_id}'. Supported values: isolated, shared."
+            )
 
         depends_on = raw_agent.get("depends_on", [])
 
