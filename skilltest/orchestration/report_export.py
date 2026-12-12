@@ -86,6 +86,7 @@ def build_orchestration_text_report(report):
             f"Model: {agent.get('model', '')}",
             f"Task: {agent.get('task_id', '')}",
             f"Status: {agent.get('status', '')}",
+            f"Failure category: {agent.get('failure_category') or '—'}",
             (
                 "Duration: "
                 f"{agent['duration_seconds']:.2f}s"
@@ -154,6 +155,7 @@ def export_orchestration_csv(
         "model",
         "task_id",
         "status",
+        "failure_category",
         "error",
         "duration_seconds",
         "input_tokens",
@@ -190,6 +192,7 @@ def export_orchestration_csv(
                 "model": agent.get("model"),
                 "task_id": agent.get("task_id"),
                 "status": agent.get("status"),
+                "failure_category": agent.get("failure_category"),
                 "error": agent.get("error"),
                 "duration_seconds": agent.get("duration_seconds"),
                 "input_tokens": tokens.get("input"),
@@ -467,12 +470,13 @@ const agents = (data.agents || []).map((a, i) => {
     model: a.model ?? "",
     task: a.task_id ?? "",
     status: String(a.status ?? "unknown"),
+    failure_category: String(a.failure_category ?? ""),
     duration: num(a.duration_seconds),
     input: num(t.input), output: num(t.output), total: num(t.total),
     error: a.error ? String(a.error) : "",
     bench: a.benchmark_result ?? null
   };
-  o.search = [o.id, o.provider, o.model, o.task, o.status, o.error].join(" ").toLowerCase();
+  o.search = [o.id, o.provider, o.model, o.task, o.status, o.failure_category, o.error].join(" ").toLowerCase();
   return o;
 });
 
@@ -602,11 +606,11 @@ const state = { q: "", provider: "", model: "", status: "", key: "id", dir: 1 };
 const open = new Set();
 const cols = [
   ["id", "Agent"], ["pm", "Provider \u00b7 model"], ["task", "Task"],
-  ["status", "Status"], ["duration", "Time"], ["total", "Tokens"]
+  ["status", "Status"], ["failure_category", "Failure category"], ["duration", "Time"], ["total", "Tokens"]
 ];
 const getter = {
   id: r => r.id, pm: r => (r.provider + " " + r.model).trim(), task: r => r.task,
-  status: r => r.status, duration: r => r.duration, total: r => r.total
+  status: r => r.status, failure_category: r => r.failure_category, duration: r => r.duration, total: r => r.total
 };
 const descFirst = new Set(["duration", "total"]);
 
@@ -631,7 +635,7 @@ function buildDetail(r) {
   const panels = {
     Summary: () => h("dl", { class: "kv" }, [
       ["Agent", r.id], ["Provider", r.provider || NA], ["Model", r.model || NA],
-      ["Task", r.task || NA], ["Status", r.status], ["Duration", fmtDur(r.duration)],
+      ["Task", r.task || NA], ["Status", r.status], ["Failure category", r.failure_category || NA], ["Duration", fmtDur(r.duration)],
       ["Tokens in / out / total", `${fmtInt(r.input)} / ${fmtInt(r.output)} / ${fmtInt(r.total)}`]
     ].map(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })])),
     Error: () => r.error
@@ -703,6 +707,7 @@ function renderAgents() {
       h("td", null, r.provider || NA, r.model ? h("div", { class: "mono mute", text: r.model }) : null),
       h("td", { text: r.task || NA }),
       h("td", null, status(r.status)),
+      h("td", { class: "mono", text: r.failure_category || NA }),
       h("td", { class: "n", text: fmtDur(r.duration) }),
       h("td", { class: "n", text: fmtInt(r.total) }));
     const toggle = () => { open.has(r.i) ? open.delete(r.i) : open.add(r.i); renderAgents(); };

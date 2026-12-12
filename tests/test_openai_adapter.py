@@ -122,5 +122,15 @@ def test_openai_adapter_accepts_zero_tool_call_limit(monkeypatch):
 def test_openai_adapter_rejects_negative_tool_call_limit(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 
-    with pytest.raises(ValueError, match="cannot be negative"):
+    with pytest.raises(ValueError, match="max_tool_calls must be a non-negative integer"):
         OpenAIAdapter(max_tool_calls=-1)
+
+@pytest.mark.parametrize("max_tool_calls", [True, False, 1.5, "3"])
+def test_openaiadapter_rejects_invalid_max_tool_calls(
+    monkeypatch, max_tool_calls
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    with pytest.raises(ValueError, match="max_tool_calls"):
+        OpenAIAdapter(max_tool_calls=max_tool_calls)
+

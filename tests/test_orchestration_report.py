@@ -22,6 +22,7 @@ def make_execution(
     error=None,
     started_at=None,
     finished_at=None,
+    failure_category=None,
 ):
     return AgentExecution(
         agent_id=agent_id,
@@ -33,6 +34,7 @@ def make_execution(
         status=status,
         result=result,
         error=error,
+        failure_category=failure_category,
         started_at=started_at,
         finished_at=finished_at,
     )
@@ -88,6 +90,28 @@ def test_build_report_includes_completed_and_failed_agents(tmp_path):
 
     assert report["agents"][0]["benchmark_result"]["run_id"] == "benchmark-1"
     assert report["agents"][1]["error"] == "RuntimeError: provider unavailable"
+
+
+def test_build_report_preserves_failure_category(tmp_path):
+    direct = make_execution(
+        "agent-direct", "failed", error="Configuration failed",
+        failure_category="configuration_error",
+    )
+    nested = make_execution(
+        "agent-nested", "failed",
+        result={"agent_result": {"failure_category": "timeout"}},
+    )
+    result = OrchestrationResult(
+        orchestration_id="orch-categories",
+        mode="same_task",
+        agents=[direct, nested],
+        results_dir=tmp_path,
+    )
+
+    report = build_orchestration_report(result)
+
+    assert report["agents"][0]["failure_category"] == "configuration_error"
+    assert report["agents"][1]["failure_category"] == "timeout"
 
 
 def test_build_report_handles_empty_agent_list(tmp_path):

@@ -57,6 +57,10 @@ def build_orchestration_report(result):
             "task_id": execution.config.task.id,
             "status": execution.status,
             "error": execution.error,
+            "failure_category": (
+                execution.failure_category
+                or agent_result.get("failure_category")
+            ),
             "duration_seconds": (
                 execution.finished_at - execution.started_at
                 if execution.started_at is not None

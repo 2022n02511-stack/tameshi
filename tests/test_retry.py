@@ -235,3 +235,126 @@ def test_invalid_retry_after_date_returns_none():
     )
 
     assert get_retry_after(error) is None
+
+
+@pytest.mark.parametrize("max_retries", [True, False, 1.5, "3", -1])
+def test_rejects_invalid_max_retries(max_retries):
+    with pytest.raises(ValueError, match="max_retries"):
+        retry_api_call(
+            lambda: "success",
+            should_retry=lambda error: True,
+            max_retries=max_retries,
+        )
+
+
+@pytest.mark.parametrize(
+    ("base_delay", "max_delay"),
+    [
+        (True, 30),
+        (1, False),
+        ("1", 30),
+        (1, "30"),
+        (float("inf"), 30),
+        (1, float("inf")),
+        (float("nan"), 30),
+        (1, float("nan")),
+    ],
+)
+def test_rejects_invalid_delay_values(base_delay, max_delay):
+    with pytest.raises(ValueError, match="Retry delays"):
+        retry_api_call(
+            lambda: "success",
+            should_retry=lambda error: True,
+            base_delay=base_delay,
+            max_delay=max_delay,
+        )
+
+
+def test_zero_retries_makes_only_one_attempt():
+    attempts = 0
+
+    def failing_call():
+        nonlocal attempts
+        attempts += 1
+        raise RuntimeError("temporary failure")
+
+    with pytest.raises(RuntimeError, match="temporary failure"):
+        retry_api_call(
+            failing_call,
+            should_retry=lambda error: True,
+            max_retries=0,
+        )
+
+    assert attempts == 1
+
+
+def test_zero_delays_are_valid():
+    attempts = 0
+
+    def failing_once():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("temporary failure")
+        return "success"
+
+    with patch("skilltest.adapters.retry.time.sleep") as mock_sleep:
+        result = retry_api_call(
+            failing_once,
+            should_retry=lambda error: True,
+            base_delay=0,
+            max_delay=0,
+        )
+
+    assert result == "success"
+    mock_sleep.assert_called_once_with(0)
+
+
+def test_retry_after_is_capped_by_max_delay():
+    attempts = 0
+    error = RuntimeError("rate limited")
+    error.response = SimpleNamespace(
+        headers={"retry-after": "60"}
+    )
+
+    def failing_once():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise error
+        return "success"
+
+    with patch("skilltest.adapters.retry.time.sleep") as mock_sleep:
+        result = retry_api_call(
+            failing_once,
+            should_retry=lambda error: True,
+            max_delay=5,
+        )
+
+    assert result == "success"
+    mock_sleep.assert_called_once_with(5)
+
+
+@pytest.mark.parametrize(
+    "header_value",
+    [None, "", "invalid", "NaN", "inf", object()],
+)
+def test_malformed_retry_after_header_returns_none(header_value):
+    error = RuntimeError("rate limited")
+    error.response = SimpleNamespace(
+        headers={"retry-after": header_value}
+    )
+
+    assert get_retry_after(error) is None
+
+
+def test_malformed_retry_after_ms_falls_back_to_retry_after():
+    error = RuntimeError("rate limited")
+    error.response = SimpleNamespace(
+        headers={
+            "retry-after-ms": "invalid",
+            "retry-after": "4",
+        }
+    )
+
+    assert get_retry_after(error) == 4.0

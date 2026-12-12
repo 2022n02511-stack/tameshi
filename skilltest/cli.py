@@ -35,6 +35,8 @@ from importlib.metadata import PackageNotFoundError, version
 from skilltest.report_manager import discover_reports
 from rich.console import Console
 from skilltest.comparison_report import export_comparison_csv
+from skilltest.cli_errors import handle_cli_exception
+import sys
 
 def non_negative_int(value):
     try:
@@ -55,7 +57,7 @@ def get_version():
         return "0.1.0"
 
 
-def main():
+def _main():
     parser = argparse.ArgumentParser(
         prog="tameshi",
         description="Run AI agent benchmarks with Tameshi",
@@ -65,6 +67,12 @@ def main():
         "--version",
         action="version",
         version=f"%(prog)s {get_version()}",
+    )
+
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Show full error tracebacks for debugging",
     )
 
     parser.add_argument(
@@ -733,6 +741,20 @@ def main():
     print("\n========== EVALUATOR OUTPUT ==========")
     print(result.evaluation_output)
 
+def main():
+    debug = "--debug" in sys.argv[1:]
+
+    try:
+        return _main()
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+    except Exception as error:
+        return handle_cli_exception(
+            error,
+            debug=debug,
+            command="tameshi",
+        )
 
 if __name__ == "__main__":
     main()

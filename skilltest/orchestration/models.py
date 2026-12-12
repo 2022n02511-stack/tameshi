@@ -29,6 +29,7 @@ class AgentExecution:
     status: AgentStatus = "queued"
     result: BenchmarkRunResult | None = None
     error: str | None = None
+    failure_category: str | None = None
     started_at: float | None = None
     finished_at: float | None = None
 

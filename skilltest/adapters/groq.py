@@ -22,39 +22,29 @@ from skilltest.tool_registry import (
     get_tool_definitions,
 )
 from skilltest.adapters.retry import retry_api_call
+from skilltest.adapters.errors import (
+    classify_common_error,
+    safe_error_message,
+    safe_tool_error_message,
+)
 
 
 def classify_groq_error(error):
-    message = str(error).lower()
-
     if isinstance(error, (TimeoutError, APITimeoutError)):
         return "timeout"
-
     if isinstance(error, RateLimitError):
         return "rate_limit"
-
     if isinstance(error, APIConnectionError):
         return "connection_error"
-
     if isinstance(error, APIStatusError):
+        if error.status_code in (401, 403):
+            return "authentication_error"
+        if error.status_code == 429:
+            return "rate_limit"
         if error.status_code >= 500:
             return "server_error"
         return "provider_api_error"
-
-    if "timeout" in message or "timed out" in message:
-        return "timeout"
-
-    if "attempted to call tool" in message or "not in request.tools" in message:
-        return "invalid_tool_name"
-
-    if (
-        "failed to parse tool call arguments" in message
-        or "tool_use_failed" in message
-    ):
-        return "malformed_tool_call"
-
-    return "agent_error"
-
+    return classify_common_error(error)
 
 def convert_tools_to_groq(tool_definitions=None):
     if tool_definitions is None:
@@ -98,8 +88,12 @@ class GroqAdapter:
         max_tool_calls: int = 10,
         tool_profile: str = "full",
     ):
-        if max_tool_calls < 0:
-            raise ValueError("max_tool_calls cannot be negative")
+        if (
+            isinstance(max_tool_calls, bool)
+            or not isinstance(max_tool_calls, int)
+            or max_tool_calls < 0
+        ):
+            raise ValueError("max_tool_calls must be a non-negative integer")
 
         api_key = os.environ.get("GROQ_API_KEY")
 
@@ -183,7 +177,10 @@ class GroqAdapter:
                         success=bool(content.strip()),
                         error=(
                             None if content.strip()
-                            else "Model returned an empty response."
+                            else safe_error_message("empty_response")
+                        ),
+                        failure_category=(
+                            None if content.strip() else "empty_response"
                         ),
                         input_tokens=input_tokens if usage_reported else None,
                         output_tokens=output_tokens if usage_reported else None,
@@ -250,13 +247,13 @@ class GroqAdapter:
                     except (ValueError, json.JSONDecodeError) as exc:
                         result = {
                             "success": False,
-                            "error": str(exc),
+                            "error": safe_tool_error_message(exc),
                         }
 
                     except Exception as exc:
                         result = {
                             "success": False,
-                            "error": str(exc),
+                            "error": safe_tool_error_message(exc),
                         }
 
                     tool_duration = perf_counter() - tool_started_at
@@ -340,7 +337,10 @@ class GroqAdapter:
                 error=(
                     None
                     if final_content.strip()
-                    else "Model returned an empty final response after reaching the tool-call limit."
+                    else safe_error_message("empty_response")
+                ),
+                failure_category=(
+                    None if final_content.strip() else "empty_response"
                 ),
                 input_tokens=input_tokens if usage_reported else None,
                 output_tokens=output_tokens if usage_reported else None,
@@ -353,7 +353,7 @@ class GroqAdapter:
             return AgentResult(
                 response="",
                 success=False,
-                error=str(exc),
+                error=safe_error_message(classify_groq_error(exc)),
                 failure_category=classify_groq_error(exc),
                 input_tokens=input_tokens if usage_reported else None,
                 output_tokens=output_tokens if usage_reported else None,

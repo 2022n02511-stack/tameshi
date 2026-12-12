@@ -39,6 +39,13 @@ from skilltest.orchestration.analysis_report_dashboard import (
     display_analysis_report,
 )
 from skilltest.report_manager import discover_reports
+from skilltest.cli_errors import handle_cli_exception
+import sys
+from skilltest.cli_errors import (
+    format_cli_error,
+    handle_cli_exception,
+)
+
 
 
 def initialize_agents_config(output_path="agents.json", force=False):
@@ -152,6 +159,12 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="tameshi-agents",
         description="Run multiple AI agents concurrently.",
+    )
+
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Show full error tracebacks for debugging",
     )
 
     subparsers = parser.add_subparsers(
@@ -408,7 +421,7 @@ def format_report_timestamp(value):
         return str(value)
 
 
-def main():
+def _main():
     parser = build_parser()
     args = parser.parse_args()
 
@@ -419,7 +432,7 @@ def main():
                 force=args.force,
             )
         except Exception as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         print(f"Created agent configuration: {output_path}")
         print("Edit the provider, model, task, and files before running it.")
@@ -510,7 +523,7 @@ def main():
                     display_orchestration_report(report_data)
 
             except Exception as error:
-                parser.error(str(error))
+                parser.error(format_cli_error(error))
 
             return 0
 
@@ -536,7 +549,7 @@ def main():
                     output_path=args.output,
                 )
             except Exception as error:
-                parser.error(str(error))
+                parser.error(format_cli_error(error))
 
             print(f"Report exported: {output}")
             return 0
@@ -580,10 +593,7 @@ def main():
             return 0
 
         except Exception as error:
-            parser.error(
-                f"Could not export report: "
-                f"{type(error).__name__}: {error}"
-            )
+            parser.error(format_cli_error(error))
 
     if args.mode == "compare":
         runs_dir = (
@@ -631,7 +641,7 @@ def main():
             return 130
 
         except Exception as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         failed = sum(
             agent.status == "failed"
@@ -688,12 +698,12 @@ def main():
         try:
             task = resolve_task(args.task)
         except Exception as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         try:
             agents = [parse_agent(value) for value in args.agent]
         except argparse.ArgumentTypeError as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         configs = [
             AgentConfig(
@@ -729,7 +739,7 @@ def main():
                 )
 
         except Exception as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         mode = "different_tasks"
 
@@ -763,7 +773,7 @@ def main():
         except Exception as error:
             print(
                 "Warning: Could not display orchestration report: "
-                f"{type(error).__name__}: {error}"
+                f"{format_cli_error(error)}"
             )
 
     if result.report_error:
@@ -779,6 +789,22 @@ def main():
 
     return 1 if failed or result.report_error else 0
 
+def main():
+    import sys
+
+    debug = "--debug" in sys.argv[1:]
+
+    try:
+        return _main()
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+    except Exception as error:
+        return handle_cli_exception(
+            error,
+            debug=debug,
+            command="tameshi-agents",
+        )
 
 if __name__ == "__main__":
     raise SystemExit(main())

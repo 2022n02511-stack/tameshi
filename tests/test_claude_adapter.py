@@ -57,7 +57,7 @@ def test_claude_adapter_rejects_negative_max_tool_calls(monkeypatch):
     with patch("skilltest.adapters.claude.anthropic.Anthropic"):
         with pytest.raises(
             ValueError,
-            match="max_tool_calls cannot be negative",
+            match="max_tool_calls must be a non-negative integer",
         ):
             ClaudeAdapter(max_tool_calls=-1)
 
@@ -98,3 +98,13 @@ def test_classify_claude_unknown_error():
     error = RuntimeError("Something unexpected happened")
 
     assert classify_claude_error(error) == "agent_error"
+
+@pytest.mark.parametrize("max_tool_calls", [True, False, 1.5, "3"])
+def test_claudeadapter_rejects_invalid_max_tool_calls(
+    monkeypatch, max_tool_calls
+):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    with pytest.raises(ValueError, match="max_tool_calls"):
+        ClaudeAdapter(max_tool_calls=max_tool_calls)
+

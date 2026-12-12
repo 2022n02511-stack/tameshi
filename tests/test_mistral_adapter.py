@@ -98,7 +98,7 @@ def test_mistral_adapter_accepts_zero_tool_calls(monkeypatch):
 def test_mistral_adapter_rejects_negative_tool_calls(monkeypatch):
     monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
 
-    with pytest.raises(ValueError, match="cannot be negative"):
+    with pytest.raises(ValueError, match="max_tool_calls must be a non-negative integer"):
         MistralAdapter(max_tool_calls=-1)
 
 
@@ -301,3 +301,13 @@ def test_mistral_run_handles_provider_error(monkeypatch, tmp_path):
     assert result.success is False
     assert result.failure_category == "timeout"
     assert "timed out" in result.error
+
+@pytest.mark.parametrize("max_tool_calls", [True, False, 1.5, "3"])
+def test_mistraladapter_rejects_invalid_max_tool_calls(
+    monkeypatch, max_tool_calls
+):
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+
+    with pytest.raises(ValueError, match="max_tool_calls"):
+        MistralAdapter(max_tool_calls=max_tool_calls)
+

@@ -3,14 +3,6 @@ import csv
 import json
 
 import pytest
-
-from skilltest.orchestration.analysis_report_export import (
-    build_analysis_text_report,
-    export_analysis_csv,
-    export_analysis_json,
-    export_analysis_txt,
-    load_analysis_report,
-)
 from skilltest.orchestration.analysis_report_export import (
     build_analysis_text_report,
     export_analysis_csv,
@@ -50,6 +42,7 @@ def analysis_report(tmp_path):
                 "total_tokens": 90,
                 "error": None,
                 "result_file": "reviewer/result.json",
+                "failure_category": None
             },
             {
                 "agent_id": "analyst",
@@ -62,6 +55,7 @@ def analysis_report(tmp_path):
                 "total_tokens": None,
                 "error": "Request failed",
                 "result_file": "analyst/result.json",
+                "failure_category": "provider_api_error",
             },
         ],
     }
@@ -95,6 +89,8 @@ def test_export_analysis_json(analysis_report):
 
     assert output.is_file()
     assert json.loads(output.read_text()) == expected
+    assert json.loads(output.read_text())["agents"][1]["failure_category"] == "provider_api_error"
+
 
 
 def test_build_analysis_text_report(analysis_report):
@@ -117,6 +113,8 @@ def test_export_analysis_txt(analysis_report):
 
     assert output.is_file()
     assert "TAMESHI ANALYSIS REPORT" in output.read_text()
+    assert "Failure category: provider_api_error" in output.read_text()
+
 
 
 def test_export_analysis_csv(analysis_report):
@@ -134,6 +132,8 @@ def test_export_analysis_csv(analysis_report):
     assert rows[1]["agent_id"] == "analyst"
     assert rows[1]["input_tokens"] == ""
     assert rows[1]["error"] == "Request failed"
+    assert rows[1]["failure_category"] == "provider_api_error"
+
 
 
 def test_export_analysis_to_custom_path(analysis_report, tmp_path):
@@ -163,6 +163,8 @@ def test_export_analysis_html(analysis_report):
     assert "Request failed" in html
     assert "Download JSON" in html
     assert 'JSON.stringify(data, null, 2)' in html
+    assert "provider_api_error" in html
+    assert "Failure category" in html
 
 def test_export_analysis_html_custom_path(analysis_report, tmp_path):
     path, _ = analysis_report

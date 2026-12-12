@@ -1,5 +1,7 @@
 
 from pathlib import Path
+
+import pytest
 from tempfile import TemporaryDirectory
 
 from skilltest.tools import (
@@ -60,3 +62,61 @@ def test_all_tools():
 
 if __name__ == "__main__":
     test_all_tools()
+
+
+def test_path_traversal_is_rejected():
+    with TemporaryDirectory() as temp:
+        workspace = Path(temp) / "workspace"
+        workspace.mkdir()
+        with pytest.raises(ValueError, match="outside workspace"):
+            read_file(workspace, "../outside.txt")
+
+
+def test_missing_file_is_rejected():
+    with TemporaryDirectory() as temp:
+        with pytest.raises(FileNotFoundError):
+            read_file(Path(temp), "missing.txt")
+
+
+def test_listing_a_file_is_rejected():
+    with TemporaryDirectory() as temp:
+        workspace = Path(temp)
+        (workspace / "file.txt").write_text("content")
+        with pytest.raises(NotADirectoryError):
+            list_files(workspace, "file.txt")
+
+
+def test_oversized_file_is_rejected():
+    with TemporaryDirectory() as temp:
+        workspace = Path(temp)
+        (workspace / "large.txt").write_bytes(b"x" * (1024 * 1024 + 1))
+        with pytest.raises(ValueError, match="1 MB"):
+            read_file(workspace, "large.txt")
+
+
+def test_oversized_content_is_rejected():
+    with TemporaryDirectory() as temp:
+        with pytest.raises(ValueError, match="1 MB"):
+            write_file(Path(temp), "large.txt", "x" * (1024 * 1024 + 1))
+
+
+def test_edit_rejects_missing_target_text():
+    with TemporaryDirectory() as temp:
+        workspace = Path(temp)
+        (workspace / "file.txt").write_text("hello")
+        with pytest.raises(ValueError, match="not found"):
+            edit_file(workspace, "file.txt", "missing", "replacement")
+
+
+def test_edit_rejects_non_unique_target_text():
+    with TemporaryDirectory() as temp:
+        workspace = Path(temp)
+        (workspace / "file.txt").write_text("hello hello")
+        with pytest.raises(ValueError, match="not unique"):
+            edit_file(workspace, "file.txt", "hello", "replacement")
+
+
+def test_write_rejects_non_string_content():
+    with TemporaryDirectory() as temp:
+        with pytest.raises(ValueError, match="must be a string"):
+            write_file(Path(temp), "file.txt", 123)

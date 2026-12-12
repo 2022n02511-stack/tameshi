@@ -91,7 +91,7 @@ TOOL_PROFILES = {
 
 def get_tool_definitions(profile: str = "full") -> list[dict]:
     """Return tool definitions allowed by the requested profile."""
-    if profile not in TOOL_PROFILES:
+    if not isinstance(profile, str) or profile not in TOOL_PROFILES:
         raise ValueError(f"Unknown tool profile: {profile}")
 
     allowed_tools = TOOL_PROFILES[profile]
@@ -110,6 +110,9 @@ def execute_registered_tool(
     tool_profile: str = "full",
 ):
     """Validate permissions and execute a registered tool."""
+    if not isinstance(tool_profile, str):
+        raise ValueError(f"Unknown tool profile: {tool_profile}")
+
     available_tools = TOOL_PROFILES.get(tool_profile)
 
     if available_tools is None:
