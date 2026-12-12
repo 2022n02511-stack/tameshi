@@ -62,7 +62,139 @@ def test_accepts_dependencies(tmp_path):
         tmp_path,
         {"depends_on": ["another-agent"]},
     )
+    add_second_agent(manifest_path)
 
     manifest = load_agent_manifest(manifest_path)
 
     assert manifest.agents[0].depends_on == ["another-agent"]
+
+
+def add_second_agent(manifest_path):
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data["agents"].append({
+        "id": "another-agent",
+        "provider": "groq",
+        "model": "test-model",
+        "task": "Review implementation",
+        "files": ["example.py"],
+    })
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_accepts_valid_dependency(tmp_path):
+    manifest_path = create_manifest(tmp_path, {})
+    add_second_agent(manifest_path)
+
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data["agents"][0]["depends_on"] = ["another-agent"]
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+
+    manifest = load_agent_manifest(manifest_path)
+
+    assert manifest.agents[0].depends_on == ["another-agent"]
+
+
+def test_rejects_unknown_dependency(tmp_path):
+    manifest_path = create_manifest(
+        tmp_path,
+        {"depends_on": ["missing-agent"]},
+    )
+
+    import pytest
+
+    with pytest.raises(ValueError, match="unknown agent"):
+        load_agent_manifest(manifest_path)
+
+
+def test_rejects_self_dependency(tmp_path):
+    manifest_path = create_manifest(
+        tmp_path,
+        {"depends_on": ["coding-agent"]},
+    )
+
+    import pytest
+
+    with pytest.raises(ValueError, match="cannot depend on itself"):
+        load_agent_manifest(manifest_path)
+
+
+def test_rejects_duplicate_dependencies(tmp_path):
+    manifest_path = create_manifest(
+        tmp_path,
+        {"depends_on": ["another-agent", "another-agent"]},
+    )
+    add_second_agent(manifest_path)
+
+    import pytest
+
+    with pytest.raises(ValueError, match="duplicate dependencies"):
+        load_agent_manifest(manifest_path)
+
+def set_dependencies(manifest_path, dependencies):
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    for agent in data["agents"]:
+        agent["depends_on"] = dependencies.get(agent["id"], [])
+
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def add_agents(manifest_path, agent_ids):
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    for agent_id in agent_ids:
+        data["agents"].append({
+            "id": agent_id,
+            "provider": "groq",
+            "model": "test-model",
+            "task": f"Task for {agent_id}",
+            "files": ["example.py"],
+        })
+
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_accepts_dependency_chain(tmp_path):
+    manifest_path = create_manifest(tmp_path, {})
+    add_agents(manifest_path, ["agent-b", "agent-c"])
+
+    set_dependencies(manifest_path, {
+        "coding-agent": ["agent-b"],
+        "agent-b": ["agent-c"],
+    })
+
+    manifest = load_agent_manifest(manifest_path)
+
+    assert manifest.agents[0].depends_on == ["agent-b"]
+    assert manifest.agents[1].depends_on == ["agent-c"]
+
+
+def test_rejects_direct_dependency_cycle(tmp_path):
+    manifest_path = create_manifest(tmp_path, {})
+    add_second_agent(manifest_path)
+
+    set_dependencies(manifest_path, {
+        "coding-agent": ["another-agent"],
+        "another-agent": ["coding-agent"],
+    })
+
+    import pytest
+
+    with pytest.raises(ValueError, match="Circular dependency"):
+        load_agent_manifest(manifest_path)
+
+
+def test_rejects_indirect_dependency_cycle(tmp_path):
+    manifest_path = create_manifest(tmp_path, {})
+    add_agents(manifest_path, ["agent-b", "agent-c"])
+
+    set_dependencies(manifest_path, {
+        "coding-agent": ["agent-b"],
+        "agent-b": ["agent-c"],
+        "agent-c": ["coding-agent"],
+    })
+
+    import pytest
+
+    with pytest.raises(ValueError, match="Circular dependency"):
+        load_agent_manifest(manifest_path)

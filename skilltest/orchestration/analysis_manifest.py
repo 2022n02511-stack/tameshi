@@ -222,6 +222,54 @@ def load_agent_manifest(manifest_path):
                 depends_on=depends_on,
             )
         )
+    
+    agent_ids = {agent.id for agent in agents}
+
+    for agent in agents:
+        if len(agent.depends_on) != len(set(agent.depends_on)):
+            raise ValueError(
+                f"Agent '{agent.id}' has duplicate dependencies"
+            )
+
+        for dependency in agent.depends_on:
+            if dependency == agent.id:
+                raise ValueError(
+                    f"Agent '{agent.id}' cannot depend on itself"
+                )
+
+            if dependency not in agent_ids:
+                raise ValueError(
+                    f"Agent '{agent.id}' depends on unknown agent: "
+                    f"{dependency}"
+                )
+
+    dependency_map = {
+        agent.id: agent.depends_on
+        for agent in agents
+    }
+
+    visited = set()
+    visiting = set()
+
+    def check_cycle(agent_id):
+        if agent_id in visiting:
+            raise ValueError(
+                f"Circular dependency detected involving agent '{agent_id}'"
+            )
+
+        if agent_id in visited:
+            return
+
+        visiting.add(agent_id)
+
+        for dependency in dependency_map[agent_id]:
+            check_cycle(dependency)
+
+        visiting.remove(agent_id)
+        visited.add(agent_id)
+
+    for agent_id in dependency_map:
+        check_cycle(agent_id)
 
     return AgentManifest(
         project_root=project_root,
