@@ -119,3 +119,20 @@ def test_registry_rejects_unknown_tool():
 def test_registry_rejects_unknown_profile():
     with pytest.raises(ValueError, match="Unknown tool profile"):
         get_tool_definitions("invalid")
+
+@pytest.mark.parametrize("profile", [None, 123, [], {}, True])
+def test_get_tool_definitions_rejects_non_string_profile(profile):
+    with pytest.raises(ValueError, match="Unknown tool profile"):
+        get_tool_definitions(profile)
+
+
+@pytest.mark.parametrize("profile", [None, 123, [], {}, True])
+def test_execute_registered_tool_rejects_non_string_profile(profile):
+    with TemporaryDirectory() as temp:
+        with pytest.raises(ValueError, match="Unknown tool profile"):
+            execute_registered_tool(
+                "read_file",
+                {"path": "hello.py"},
+                Path(temp),
+                tool_profile=profile,
+            )

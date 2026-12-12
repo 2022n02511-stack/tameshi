@@ -39,6 +39,8 @@ from skilltest.orchestration.analysis_report_dashboard import (
     display_analysis_report,
 )
 from skilltest.report_manager import discover_reports
+from skilltest.cli_errors import handle_cli_exception
+import sys
 
 
 def initialize_agents_config(output_path="agents.json", force=False):
@@ -152,6 +154,12 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="tameshi-agents",
         description="Run multiple AI agents concurrently.",
+    )
+
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Show full error tracebacks for debugging",
     )
 
     subparsers = parser.add_subparsers(
@@ -408,7 +416,7 @@ def format_report_timestamp(value):
         return str(value)
 
 
-def main():
+def _main():
     parser = build_parser()
     args = parser.parse_args()
 
@@ -779,6 +787,22 @@ def main():
 
     return 1 if failed or result.report_error else 0
 
+def main():
+    import sys
+
+    debug = "--debug" in sys.argv[1:]
+
+    try:
+        return _main()
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+    except Exception as error:
+        return handle_cli_exception(
+            error,
+            debug=debug,
+            command="tameshi-agents",
+        )
 
 if __name__ == "__main__":
     raise SystemExit(main())
