@@ -9,13 +9,14 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from datetime import datetime, timezone
 from skilltest.adapters.base import AgentTask
-from skilltest.adapters.errors import classify_common_error, safe_error_message
+from skilltest.adapters.errors import classify_common_error, safe_error_message, safe_exception_message
 from skilltest.orchestration.analysis_manifest import AnalysisManifest
 from skilltest.orchestration.analysis_workspace import (
     create_agent_workspace,
 )
 from skilltest.orchestration.runner import ADAPTERS
 from skilltest.paths import get_default_runs_dir
+
 
 
 @dataclass
@@ -186,15 +187,14 @@ def run_analysis_agents(
                 save_agent_result(results_dir, execution)
             except Exception as save_error:
                 execution.status = "failed"
+                message = safe_exception_message(save_error)
 
                 if execution.error:
                     execution.error += (
-                        f"; additionally, failed to save result: {save_error}"
+                        f"; additionally, failed to save result: {message}"
                     )
                 else:
-                    execution.error = (
-                        f"Failed to save agent result: {save_error}"
-                    )
+                    execution.error = f"Failed to save agent result: {message}"
 
         return execution
 
@@ -225,7 +225,7 @@ def run_analysis_agents(
             total_duration_seconds=total_duration_seconds,
         )
     except Exception as error:
-        summary_error = str(error)
+        summary_error = safe_exception_message(error)
 
     return AnalysisRunResult(
         run_id=run_id,

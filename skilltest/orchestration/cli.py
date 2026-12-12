@@ -41,6 +41,11 @@ from skilltest.orchestration.analysis_report_dashboard import (
 from skilltest.report_manager import discover_reports
 from skilltest.cli_errors import handle_cli_exception
 import sys
+from skilltest.cli_errors import (
+    format_cli_error,
+    handle_cli_exception,
+)
+
 
 
 def initialize_agents_config(output_path="agents.json", force=False):
@@ -427,7 +432,7 @@ def _main():
                 force=args.force,
             )
         except Exception as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         print(f"Created agent configuration: {output_path}")
         print("Edit the provider, model, task, and files before running it.")
@@ -518,7 +523,7 @@ def _main():
                     display_orchestration_report(report_data)
 
             except Exception as error:
-                parser.error(str(error))
+                parser.error(format_cli_error(error))
 
             return 0
 
@@ -544,7 +549,7 @@ def _main():
                     output_path=args.output,
                 )
             except Exception as error:
-                parser.error(str(error))
+                parser.error(format_cli_error(error))
 
             print(f"Report exported: {output}")
             return 0
@@ -588,10 +593,7 @@ def _main():
             return 0
 
         except Exception as error:
-            parser.error(
-                f"Could not export report: "
-                f"{type(error).__name__}: {error}"
-            )
+            parser.error(format_cli_error(error))
 
     if args.mode == "compare":
         runs_dir = (
@@ -639,7 +641,7 @@ def _main():
             return 130
 
         except Exception as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         failed = sum(
             agent.status == "failed"
@@ -696,12 +698,12 @@ def _main():
         try:
             task = resolve_task(args.task)
         except Exception as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         try:
             agents = [parse_agent(value) for value in args.agent]
         except argparse.ArgumentTypeError as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         configs = [
             AgentConfig(
@@ -737,7 +739,7 @@ def _main():
                 )
 
         except Exception as error:
-            parser.error(str(error))
+            parser.error(format_cli_error(error))
 
         mode = "different_tasks"
 
@@ -771,7 +773,7 @@ def _main():
         except Exception as error:
             print(
                 "Warning: Could not display orchestration report: "
-                f"{type(error).__name__}: {error}"
+                f"{format_cli_error(error)}"
             )
 
     if result.report_error:

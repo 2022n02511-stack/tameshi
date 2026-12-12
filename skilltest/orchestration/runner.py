@@ -9,7 +9,7 @@ from skilltest.adapters.gemini import GeminiAdapter
 from skilltest.adapters.groq import GroqAdapter
 from skilltest.adapters.mistral import MistralAdapter
 from skilltest.adapters.openai import OpenAIAdapter
-from skilltest.adapters.errors import classify_common_error, safe_error_message
+from skilltest.adapters.errors import classify_common_error, safe_error_message, safe_exception_message
 from skilltest.paths import get_default_runs_dir
 
 from skilltest.orchestration.models import (
@@ -190,8 +190,6 @@ def run_agents(
     try:
         save_orchestration_report(result)
     except Exception as error:
-        result.report_error = (
-            f"{type(error).__name__}: {error}"
-        )
+        result.report_error = safe_exception_message(error)
 
     return result

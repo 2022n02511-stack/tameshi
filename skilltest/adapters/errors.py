@@ -59,6 +59,18 @@ def safe_error_message(category):
         ERROR_MESSAGES["agent_error"],
     )
 
+def safe_exception_message(error):
+    """Format expected local errors while sanitizing unexpected failures."""
+    category = classify_common_error(error)
+
+    if category != "agent_error":
+        return safe_error_message(category)
+
+    if isinstance(error, (ValueError, OSError)):
+        return str(error)
+
+    return safe_error_message("agent_error")
+
 
 def safe_tool_error_message(error):
     """Format tool failures without exposing unexpected exception details."""
