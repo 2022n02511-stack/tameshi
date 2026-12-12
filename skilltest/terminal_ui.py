@@ -1,5 +1,5 @@
 from rich import box
-from rich.console import Console, Group
+from rich.console import Console, Group, Align
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -11,7 +11,6 @@ TAMESHI_BLUE = "#4C8DFF"
 BLUE_DEEP = "#1F4FBF"
 SHADOW = "#1F3F8F"
 STEEL = "#E6EDF7"
-GOLD = "#E5B567"
 MUTED = "#7F8AA3"
 
 # Top-to-bottom gradient for the 5 letter rows (light to deep blue).
@@ -59,7 +58,7 @@ def count_bundled_tasks() -> int:
 
 
 # ------------------------------------------------------------
-# Logo and katana
+# Logo
 # ------------------------------------------------------------
 
 def build_grid() -> list[list[bool]]:
@@ -104,18 +103,6 @@ def build_logo() -> Group:
         lines.append(line)
 
     return Group(*lines)
-
-
-def build_katana(total: int) -> Text:
-    """The existing katana line, as wide as the logo."""
-    blade = max(8, total - 5)
-
-    katana = Text()
-    katana.append("▬▬▬", style=BLUE_DEEP)
-    katana.append("╋", style=f"bold {GOLD}")
-    katana.append("━" * blade, style=STEEL)
-    katana.append("▶", style=f"bold {TAMESHI_BLUE}")
-    return katana
 
 
 # ------------------------------------------------------------
@@ -179,7 +166,7 @@ def display_startup(
     logo_w = logo_width()
 
     left_w = logo_w + 2 * LEFT_PAD[1] + 2
-    left_h = 6 + 1 + 1 + 2 * LEFT_PAD[0] + 2  # logo, gap, katana, padding, border
+    left_h = INFO_H + COMMANDS_H  # same height as the right-hand boxes
     outer_chrome = 4  # outer border + 1 padding each side
 
     side_by_side_w = left_w + 1 + RIGHT_W + outer_chrome
@@ -189,11 +176,7 @@ def display_startup(
     commands = build_commands()
 
     if console.width >= stacked_w:
-        mark = Group(
-            build_logo(),
-            Text(""),
-            build_katana(logo_w),
-        )
+        mark = Align.center(build_logo(), vertical="middle")
         left_box = box_panel(
             mark,
             width=left_w,
@@ -216,6 +199,7 @@ def display_startup(
             body.add_column(no_wrap=True)
             body.add_row(left_box, right)
         else:
+            left_box.height = None
             body = Group(
                 left_box,
                 box_panel(info, width=left_w),

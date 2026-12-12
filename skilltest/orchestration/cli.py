@@ -45,6 +45,7 @@ from skilltest.cli_errors import (
     format_cli_error,
     handle_cli_exception,
 )
+from skilltest.orchestration.terminal_ui import display_agents_startup
 
 
 
@@ -433,6 +434,8 @@ def _main():
             )
         except Exception as error:
             parser.error(format_cli_error(error))
+
+        display_agents_startup(version="0.1.0")    
 
         print(f"Created agent configuration: {output_path}")
         print("Edit the provider, model, task, and files before running it.")
