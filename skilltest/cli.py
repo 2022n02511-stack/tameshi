@@ -684,13 +684,18 @@ def _main():
             )
 
 
-    # Display the Tameshi startup dashboard.
-    display_startup(
-        version=get_version(),
-        task_id=task.id,
-        tool_count=len(TOOL_DEFINITIONS),
-    )
+    # Display the welcome screen only on the first launch.
+    welcome_marker = get_default_runs_dir().parent / ".welcome-shown"
 
+    if not welcome_marker.exists():
+        display_startup(
+            version=get_version(),
+            task_id=task.id,
+            tool_count=len(TOOL_DEFINITIONS),
+        )
+
+        welcome_marker.parent.mkdir(parents=True, exist_ok=True)
+        welcome_marker.touch()
 
     print(f"Task: {task.id}")
     print(f"Provider: {args.provider}")
