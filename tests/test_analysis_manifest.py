@@ -168,7 +168,16 @@ def test_rejects_dependencies_until_scheduler_exists(tmp_path):
     data = valid_data()
     data["agents"][0]["depends_on"] = ["another-agent"]
 
-    manifest_path, _, _ = create_manifest(tmp_path, data)
+    manifest_path, project, _ = create_manifest(tmp_path, data)
+
+    data["agents"].append({
+        "id": "another-agent",
+        "provider": "groq",
+        "model": "test-model",
+        "task": "Review implementation",
+        "files": ["example.py"],
+    })
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
 
     with pytest.raises(ValueError, match="depends_on"):
         load_analysis_manifest(manifest_path)
