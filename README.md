@@ -1,5 +1,10 @@
 # Tameshi
 
+### Agent Terminal Dashboard
+Monitor multi-agent execution, provider activity, and task progress directly in the terminal.
+
+![Tameshi agent dashboard](assets/screenshots/agent-dashboard.png)
+
 **A benchmark and evaluation framework for AI agents.**
 
 Tameshi is a Python framework for benchmarking, evaluating, and orchestrating AI agents. It runs agents against repeatable coding tasks, evaluates their work using automated tests, and records execution artifacts and usage metrics.
@@ -24,6 +29,19 @@ It supports multiple model providers and provides tools for comparing agent perf
 
 - Python 3.10 or later
 - An API key for at least one supported provider
+
+## Screenshots
+
+
+### Benchmark Report
+Review benchmark results, success rates, and agent performance across evaluation runs.
+
+![Tameshi benchmark report](assets/screenshots/benchmark-report.png)
+
+### Provider Usage
+Inspect token usage and model-specific consumption for individual providers.
+
+![Tameshi provider usage](assets/screenshots/provider-usage.png)
 
 ## Installation
 
