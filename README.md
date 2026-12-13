@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Tameshi logo" width="720">
+  <img src="assets/logo.svg" alt="Tameshi logo" width="220">
 </p>
 
 # Tameshi
