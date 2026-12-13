@@ -1,9 +1,12 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="Tameshi logo" width="720">
+</p>
+
 # Tameshi
 
-### Agent Terminal Dashboard
-Monitor multi-agent execution, provider activity, and task progress directly in the terminal.
-
-![Tameshi agent dashboard](assets/screenshots/agent-dashboard.png)
+[![PyPI version](https://img.shields.io/pypi/v/tameshi)](https://pypi.org/project/tameshi/)
+[![Python](https://img.shields.io/pypi/pyversions/tameshi)](https://pypi.org/project/tameshi/)
+[![GitHub stars](https://img.shields.io/github/stars/2022n02511-stack/tameshi)](https://github.com/2022n02511-stack/tameshi/stargazers)
 
 **A benchmark and evaluation framework for AI agents.**
 
@@ -32,6 +35,10 @@ It supports multiple model providers and provides tools for comparing agent perf
 
 ## Screenshots
 
+### Agent Terminal Dashboard
+Monitor multi-agent execution, provider activity, and task progress directly in the terminal.
+
+![Tameshi agent dashboard](assets/screenshots/agent-dashboard.png)
 
 ### Benchmark Report
 Review benchmark results, success rates, and agent performance across evaluation runs.
