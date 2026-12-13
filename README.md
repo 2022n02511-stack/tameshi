@@ -59,19 +59,23 @@ git clone https://github.com/2022n02511-stack/tameshi.git
 cd tameshi
 ```
 ## Installation
+## Installation
 
-Install Tameshi using pip:
-
-```bash
-pip install tameshi
-
-Install the project:
+Install Tameshi from PyPI:
 
 ```bash
+python -m pip install tameshi
+```
+
+To install from the source repository:
+
+```bash
+git clone https://github.com/2022n02511-stack/tameshi.git
+cd tameshi
 python -m pip install .
 ```
 
-For development, install it in editable mode:
+For development, install in editable mode:
 
 ```bash
 python -m pip install -e .
@@ -81,8 +85,6 @@ This provides two command-line tools:
 
 - `tameshi` — benchmarking, experiments, evaluation, and benchmark reports.
 - `tameshi-agents` — multi-agent orchestration, analysis, comparison, and report management.
-
-Tameshi's public PyPI release is not yet available. Until it is published, install it from the repository.
 
 ## Provider configuration
 
