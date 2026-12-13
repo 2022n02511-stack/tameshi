@@ -30,7 +30,7 @@ It supports multiple model providers and provides tools for comparing agent perf
 Clone the repository:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/tameshi.git
+git clone https://github.com/2022n02511-stack/tameshi.git
 cd tameshi
 ```
 

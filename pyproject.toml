@@ -7,11 +7,13 @@ build-backend = "setuptools.build_meta"
 name = "tameshi"
 version = "0.1.0"
 description = "A benchmark and evaluation framework for AI agents"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "google-genai>=1.0.0",
     "openai>=1.0.0",
     "rich>=13.0.0",
+    "httpx>=0.27.0",
     "pytest>=8.0.0",
     "anthropic>=0.40.0",
     "mistralai>=2.0.0",

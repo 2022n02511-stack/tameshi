@@ -20,6 +20,7 @@ dist/
 # Environment files
 .env
 .env.*
+!.env.example
 
 # Temporary backup files
 *.bak
