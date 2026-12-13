@@ -33,7 +33,9 @@ def test_groq_classifies_timeout():
 
 
 def test_groq_classifies_api_timeout():
-    error = APITimeoutError(request=None)
+    error = APITimeoutError(
+        request=httpx.Request("POST", "https://api.groq.com")
+    )   
     assert classify_groq_error(error) == "timeout"
 
 
