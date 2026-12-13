@@ -629,14 +629,7 @@ def _main():
         parser.error(
             "--provider is required unless using a report-only command"
         )
-
-    # Resolve and load the benchmark task.
-    try:
-        args.task = resolve_task_path(args.task)
-    except FileNotFoundError as exc:
-        parser.error(str(exc))
-
-    task = load_task(args.task)    
+  
 
         # Initialize the selected provider.
     adapters = {
@@ -661,16 +654,26 @@ def _main():
         )
 
 
-    adapter = create_adapter()
-
-    # List available models.
+    # List available models without requiring a benchmark task.
     if args.list_models:
+        adapter = create_adapter()
+
         print(f"\nAvailable {args.provider.capitalize()} models:\n")
 
         for model in adapter.list_models():
             print(f"  {model}")
 
         return
+
+    # Resolve and load the benchmark task before provider initialization.
+    try:
+        args.task = resolve_task_path(args.task)
+    except FileNotFoundError as exc:
+        parser.error(str(exc))
+
+    task = load_task(args.task)
+
+    adapter = create_adapter()
 
     # Validate the selected model.
     if args.model:
