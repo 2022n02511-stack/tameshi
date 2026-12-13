@@ -33,6 +33,12 @@ Clone the repository:
 git clone https://github.com/2022n02511-stack/tameshi.git
 cd tameshi
 ```
+## Installation
+
+Install Tameshi using pip:
+
+```bash
+pip install tameshi
 
 Install the project:
 
