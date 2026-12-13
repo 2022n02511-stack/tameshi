@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tameshi"
-version = "0.1.0"
+version = "0.1.2"
 description = "A benchmark and evaluation framework for AI agents"
 readme = "README.md"
 requires-python = ">=3.10"
