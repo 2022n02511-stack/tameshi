@@ -487,3 +487,52 @@ def test_cli_rejects_unknown_task_before_provider_initialization(
 
     assert exc.value.code == 2
     adapter_class.assert_not_called()
+
+def test_reports_show_benchmark_run_by_short_id(monkeypatch):
+    reports = [
+        {"id": "run-123456", "type": "benchmark_run"},
+        {"id": "run-789012", "type": "benchmark_run"},
+    ]
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+
+    display = MagicMock()
+    monkeypatch.setattr(cli, "display_run_artifacts", display)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "run-123"],
+    )
+
+    cli.main()
+
+    display.assert_called_once_with(
+        runs_dir=str(cli.get_default_runs_dir()),
+        run_id="run-123456",
+        full=False,
+    )
+
+
+def test_reports_show_benchmark_run_by_position(monkeypatch):
+    reports = [
+        {"id": "run-111", "type": "benchmark_run"},
+        {"id": "run-222", "type": "benchmark_run"},
+    ]
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+
+    display = MagicMock()
+    monkeypatch.setattr(cli, "display_run_artifacts", display)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "2"],
+    )
+
+    cli.main()
+
+    display.assert_called_once_with(
+        runs_dir=str(cli.get_default_runs_dir()),
+        run_id="run-222",
+        full=False,
+    )    

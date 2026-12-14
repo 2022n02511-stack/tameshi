@@ -32,7 +32,11 @@ from skilltest.artifact_report import (
     display_run_artifacts,
 )
 from importlib.metadata import PackageNotFoundError, version
-from skilltest.report_manager import discover_reports
+from skilltest.report_manager import (
+    discover_reports,
+    filter_reports,
+    resolve_report,
+)
 from rich.console import Console
 from skilltest.comparison_report import export_comparison_csv
 from skilltest.cli_errors import handle_cli_exception
@@ -350,44 +354,35 @@ def _main():
             return
 
         if args.reports_command == "show":
-            reports = discover_reports(args.runs_dir)
-            matches = [
+            reports = filter_reports(
+                discover_reports(args.runs_dir),
+                report_type=args.report_type,
+            )
+
+            reports = [
                 report for report in reports
-                if report["id"] == args.report_id
-                and report["type"] in {
+                if report["type"] in {
                     "benchmark_run",
                     "benchmark_experiment",
                 }
             ]
 
-            if args.report_type:
-                matches = [
-                    report for report in matches
-                    if report["type"] == args.report_type
-                ]
-
-            if not matches:
-                parser.error(f"No benchmark report found with ID: {args.report_id}")
-
-            if len(matches) > 1:
-                parser.error(
-                    "Report ID is ambiguous; specify --type "
-                    "(benchmark_run or benchmark_experiment)"
-                )
-
-            report = matches[0]
+            try:
+                report = resolve_report(reports, args.report_id)
+            except ValueError as exc:
+                parser.error(str(exc))
 
             try:
                 if report["type"] == "benchmark_experiment":
                     display_experiment_artifacts(
                         runs_dir=args.runs_dir,
-                        experiment_id=args.report_id,
+                        experiment_id=report["id"],
                         full=args.full,
                     )
                 else:
                     display_run_artifacts(
                         runs_dir=args.runs_dir,
-                        run_id=args.report_id,
+                        run_id=report["id"],
                         full=args.full,
                     )
             except ValueError as exc:

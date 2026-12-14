@@ -156,3 +156,169 @@ def test_discover_benchmark_runs_and_experiments(
     assert reports[1]["type"] == "benchmark_run"
     assert reports[1]["status"] == "completed"
     assert reports[1]["provider"] == "groq"
+
+def sample_reports():
+    return [
+        {"id": "abcdef123456", "type": "analysis"},
+        {"id": "123456abcdef", "type": "orchestration"},
+        {"id": "fedcba654321", "type": "analysis"},
+    ]
+
+
+def test_resolve_report_by_full_id():
+    reports = sample_reports()
+
+    result = report_manager.resolve_report(
+        reports, "abcdef123456"
+    )
+
+    assert result["id"] == "abcdef123456"
+
+
+def test_resolve_report_by_short_id():
+    reports = sample_reports()
+
+    result = report_manager.resolve_report(reports, "abcdef")
+
+    assert result["id"] == "abcdef123456"
+
+
+def test_resolve_report_by_number():
+    reports = sample_reports()
+
+    result = report_manager.resolve_report(reports, "2")
+
+    assert result["id"] == "123456abcdef"
+
+
+def test_resolve_latest_report():
+    reports = sample_reports()
+
+    result = report_manager.resolve_report(reports, "latest")
+
+    assert result["id"] == "abcdef123456"
+
+
+def test_resolve_report_rejects_ambiguous_short_id():
+    reports = sample_reports()
+    reports.append({
+        "id": "abcdef999999",
+        "type": "orchestration",
+    })
+
+    import pytest
+
+    with pytest.raises(ValueError, match="ambiguous"):
+        report_manager.resolve_report(reports, "abcdef")
+
+
+def test_resolve_report_rejects_unknown_id():
+    import pytest
+
+    with pytest.raises(ValueError, match="No report"):
+        report_manager.resolve_report(
+            sample_reports(), "unknown"
+        )
+
+
+def test_filter_reports_by_type_and_status():
+    reports = [
+        {"id": "1", "type": "analysis", "status": "completed"},
+        {"id": "2", "type": "orchestration", "status": "failed"},
+        {"id": "3", "type": "analysis", "status": "failed"},
+    ]
+
+    result = report_manager.filter_reports(
+        reports,
+        report_type="analysis",
+        status="failed",
+    )
+
+    assert [report["id"] for report in result] == ["3"]
+
+
+def test_filter_reports_by_provider_model_and_task():
+    reports = [
+        {
+            "id": "1", "provider": "groq",
+            "model": "model-a", "task": "hello",
+        },
+        {
+            "id": "2", "provider": "gemini",
+            "model": "model-b", "task": "calculator",
+        },
+    ]
+
+    result = report_manager.filter_reports(
+        reports,
+        provider="groq",
+        model="model-a",
+        task="hello",
+    )
+
+    assert [report["id"] for report in result] == ["1"]
+
+
+def test_filter_reports_without_filters_returns_all():
+    reports = sample_reports()
+
+    assert report_manager.filter_reports(reports) == reports
+
+
+def test_resolve_report_rejects_invalid_position():
+    import pytest
+
+    with pytest.raises(ValueError, match="position"):
+        report_manager.resolve_report(sample_reports(), "10")
+
+
+def test_exact_numeric_id_takes_precedence_over_position():
+    reports = [
+        {"id": "123", "type": "analysis"},
+        {"id": "456", "type": "orchestration"},
+    ]
+
+    result = report_manager.resolve_report(reports, "123")
+
+    assert result["id"] == "123"
+
+
+def test_select_multiple_reports():
+    reports = sample_reports()
+
+    result = report_manager.select_reports(
+        reports, ["1", "3"]
+    )
+
+    assert [report["id"] for report in result] == [
+        "abcdef123456",
+        "fedcba654321",
+    ]
+
+
+def test_select_reports_deduplicates_preserving_order():
+    reports = sample_reports()
+
+    result = report_manager.select_reports(
+        reports, ["2", "123456abcdef", "1"]
+    )
+
+    assert [report["id"] for report in result] == [
+        "123456abcdef",
+        "abcdef123456",
+    ]
+
+
+def test_select_reports_rejects_unknown_identifier():
+    import pytest
+
+    with pytest.raises(ValueError, match="No report"):
+        report_manager.select_reports(
+            sample_reports(), ["1", "unknown"]
+        )
+
+
+def test_select_reports_empty_selection():
+    assert report_manager.select_reports(
+        sample_reports(), []
+    ) == []
