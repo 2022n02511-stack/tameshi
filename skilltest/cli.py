@@ -436,11 +436,27 @@ def _main():
                     "Individual benchmark reports currently support JSON only"
                 )
 
+            reports = filter_reports(
+                discover_reports(args.runs_dir),
+                report_type=args.report_type,
+            )
+
+            reports = [
+                report
+                for report in reports
+                if report.get("type") in {
+                    "benchmark_run",
+                    "benchmark_experiment",
+                }
+            ]
+
             try:
+                report = resolve_report(reports, args.report_id)
+
                 output_path = export_individual_json_report(
                     runs_dir=args.runs_dir,
-                    report_id=args.report_id,
-                    report_type=args.report_type,
+                    report_id=report["id"],
+                    report_type=report["type"],
                     output_path=args.output,
                 )
             except ValueError as exc:

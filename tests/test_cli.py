@@ -203,6 +203,17 @@ def test_reports_export_benchmark_run(monkeypatch, capsys):
     monkeypatch.setattr(cli, "export_individual_json_report", export)
 
     monkeypatch.setattr(
+    cli,
+    "discover_reports",
+    lambda _: [
+        {
+            "id": "run-123",
+            "type": "benchmark_run",
+        }
+    ],
+    )
+
+    monkeypatch.setattr(
         sys,
         "argv",
         [
