@@ -571,3 +571,134 @@ def test_reports_list_handles_empty_results(monkeypatch, capsys):
 
     assert result == 0
     assert "No agent reports found." in capsys.readouterr().out
+
+def test_reports_show_by_short_id(monkeypatch, tmp_path):
+    import json
+
+    report_path = tmp_path / "analysis.json"
+    report_path.write_text(
+        json.dumps({"report_type": "analysis"}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda _: [
+            {
+                "type": "analysis",
+                "id": "analysis-123456",
+                "path": str(report_path),
+            },
+            {
+                "type": "orchestration",
+                "id": "orchestration-789",
+                "path": "unused.json",
+            },
+        ],
+    )
+
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "display_analysis_report",
+        lambda data: calls.append(data),
+    )
+
+    with patch(
+        "sys.argv",
+        ["tameshi-agents", "reports", "show", "analysis-123"],
+    ):
+        result = cli.main()
+
+    assert result == 0
+    assert calls == [{"report_type": "analysis"}]
+
+
+def test_reports_show_by_position(monkeypatch, tmp_path):
+    import json
+
+    report_path = tmp_path / "orchestration.json"
+    report_path.write_text(
+        json.dumps({"report_type": "orchestration"}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda _: [
+            {
+                "type": "analysis",
+                "id": "analysis-1",
+                "path": "unused.json",
+            },
+            {
+                "type": "orchestration",
+                "id": "orchestration-2",
+                "path": str(report_path),
+            },
+        ],
+    )
+
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "display_orchestration_report",
+        lambda data: calls.append(data),
+    )
+
+    with patch(
+        "sys.argv",
+        ["tameshi-agents", "reports", "show", "2"],
+    ):
+        result = cli.main()
+
+    assert result == 0
+    assert calls == [{"report_type": "orchestration"}]
+
+def test_reports_export_by_short_id(monkeypatch, tmp_path):
+    import json
+
+    report_path = tmp_path / "analysis.json"
+    report_path.write_text(
+        json.dumps({"report_type": "analysis"}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda _: [
+            {
+                "type": "analysis",
+                "id": "analysis-123456",
+                "path": str(report_path),
+            },
+        ],
+    )
+
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "export_analysis_json",
+        lambda path, output_path=None: (
+            calls.append((path, output_path)) or "exported.json"
+        ),
+    )
+
+    with patch(
+        "sys.argv",
+        [
+            "tameshi-agents",
+            "reports",
+            "export",
+            "analysis-123",
+            "--format",
+            "json",
+        ],
+    ):
+        result = cli.main()
+
+    assert result == 0
+    assert calls == [(report_path, None)]

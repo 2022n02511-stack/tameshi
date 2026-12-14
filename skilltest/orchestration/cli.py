@@ -38,7 +38,11 @@ from skilltest.orchestration.analysis_report_export import (
 from skilltest.orchestration.analysis_report_dashboard import (
     display_analysis_report,
 )
-from skilltest.report_manager import discover_reports
+from skilltest.report_manager import (
+    discover_reports,
+    filter_reports,
+    resolve_report,
+)
 from skilltest.cli_errors import handle_cli_exception
 import sys
 from skilltest.cli_errors import (
@@ -449,18 +453,18 @@ def _main():
             else get_default_runs_dir()
         )
 
+        reports = filter_reports(discover_reports(runs_dir))
         reports = [
             report
-            for report in discover_reports(runs_dir)
+            for report in reports
             if report.get("type") in {"analysis", "orchestration"}
         ]
 
         if args.reports_command == "list":
-            if args.report_type:
-                reports = [
-                    report for report in reports
-                    if report["type"] == args.report_type
-                ]
+            reports = filter_reports(
+                reports,
+                report_type=args.report_type,
+            )
 
             if not reports:
                 print("No agent reports found.")
@@ -483,34 +487,14 @@ def _main():
             print(f"\n{len(reports)} report(s) found.")
             return 0
 
-        selected_reports = reports
-
-        if args.report_type:
-            selected_reports = [
-                report for report in selected_reports
-                if report["type"] == args.report_type
-            ]
-
-        if args.report_id == "latest":
-            matches = selected_reports[:1]
-        else:
-            matches = [
-                report for report in selected_reports
-                if report["id"] == args.report_id
-            ]
-
-        if not matches:
-            parser.error(
-                f"No agent report found with ID: {args.report_id}"
+        try:
+            report = resolve_report(
+                reports,
+                args.report_id,
+                report_type=args.report_type,
             )
-
-        if len(matches) > 1:
-            parser.error(
-                "Report ID is ambiguous; specify "
-                "--type analysis or orchestration."
-            )
-
-        report = matches[0]
+        except ValueError as exc:
+            parser.error(str(exc))
         report_path = Path(report["path"])
 
         if args.reports_command == "show":
