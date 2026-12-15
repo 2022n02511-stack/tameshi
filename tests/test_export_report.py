@@ -1094,3 +1094,31 @@ def test_calculate_summary_returns_none_without_numeric_data():
     assert summary["output_tokens"] is None
     assert summary["total_tokens"] is None
     assert summary["average_duration"] is None    
+
+def test_discover_archive_handles_non_dict_manifest(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    result_dir = experiment_dir / "runs" / "run-1"
+    result_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [{"run_id": "run-1"}],
+        }),
+        encoding="utf-8",
+    )
+
+    (experiment_dir / "experiment_manifest.json").write_text(
+        "[]",
+        encoding="utf-8",
+    )
+
+    (result_dir / "result.json").write_text(
+        json.dumps({"run_id": "run-1"}),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    assert len(archive["runs"]) == 1
+    assert archive["experiments"][0]["status"] == "Unknown"

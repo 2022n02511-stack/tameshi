@@ -187,6 +187,9 @@ def discover_archive(runs_dir, provider=None, model=None):
                 directory / "experiment_manifest.json"
             )
 
+            if not isinstance(manifest, dict):
+                manifest = {}
+
             experiment_dates = []
 
             for run in experiment_runs:
