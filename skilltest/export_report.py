@@ -291,6 +291,90 @@ def export_individual_json_report(
 
     return output_path
 
+
+def export_individual_csv_report(
+    runs_dir,
+    report_id,
+    report_type,
+    output_path=None,
+):
+    """Export one benchmark run or experiment as CSV."""
+    root = Path(runs_dir)
+
+    if report_type == "benchmark_run":
+        data = build_run_report_export(root, report_id)
+        runs = [data["run"]]
+        report_folder = "runs"
+    elif report_type == "benchmark_experiment":
+        data = build_experiment_report_export(root, report_id)
+        runs = data.get("runs", [])
+        report_folder = "experiments"
+    else:
+        raise ValueError(
+            f"Unsupported individual report type: {report_type}"
+        )
+
+    if output_path is None:
+        output_path = (
+            root / "reports" / report_folder / f"{report_id}.csv"
+        )
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fieldnames = [
+        "run_id",
+        "task_id",
+        "provider",
+        "model",
+        "condition",
+        "agent_success",
+        "evaluation_passed",
+        "end_to_end_success",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "duration_seconds",
+        "failure_category",
+    ]
+
+    with output_path.open(
+        "w",
+        newline="",
+        encoding="utf-8",
+    ) as csv_file:
+        writer = csv.DictWriter(
+            csv_file,
+            fieldnames=fieldnames,
+        )
+        writer.writeheader()
+
+        for item in runs:
+            record = item.get("record") or {}
+            agent_result = record.get("agent_result") or {}
+
+            writer.writerow({
+                "run_id": record.get("run_id"),
+                "task_id": record.get("task_id"),
+                "provider": record.get("provider"),
+                "model": record.get("model"),
+                "condition": record.get("condition"),
+                "agent_success": record.get("agent_success"),
+                "evaluation_passed": record.get("evaluation_passed"),
+                "end_to_end_success": record.get("end_to_end_success"),
+                "input_tokens": record.get("_input_tokens"),
+                "output_tokens": record.get("_output_tokens"),
+                "total_tokens": record.get("_total_tokens"),
+                "duration_seconds": agent_result.get("duration_seconds"),
+                "failure_category": (
+                    record.get("failure_category")
+                    or agent_result.get("failure_category")
+                ),
+            })
+
+    return output_path
+
+
 def build_archive_export(runs_dir, provider=None, model=None):
     """Build the complete machine-readable archive export."""
     root = Path(runs_dir).resolve()

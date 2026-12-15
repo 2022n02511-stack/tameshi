@@ -235,6 +235,43 @@ def test_reports_export_benchmark_run(monkeypatch, capsys):
     assert "/tmp/run.json" in capsys.readouterr().out
 
 
+def test_reports_export_benchmark_run_csv(monkeypatch, capsys):
+    export = MagicMock(return_value="/tmp/run.csv")
+    monkeypatch.setattr(cli, "export_individual_csv_report", export)
+
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda _: [
+            {
+                "id": "run-123",
+                "type": "benchmark_run",
+            }
+        ],
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", "run-123",
+            "--type", "benchmark_run",
+            "--format", "csv",
+            "--runs-dir", "/tmp/runs",
+        ],
+    )
+
+    cli.main()
+
+    export.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        report_id="run-123",
+        report_type="benchmark_run",
+        output_path=None,
+    )
+    assert "/tmp/run.csv" in capsys.readouterr().out
+
+
 def test_reports_export_archive(monkeypatch):
     export = MagicMock(return_value="/tmp/archive.json")
     monkeypatch.setattr(cli, "export_json_report", export)

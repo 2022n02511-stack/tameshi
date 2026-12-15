@@ -1,7 +1,7 @@
 import json
-
+import pytest
 from pathlib import Path
-
+import csv
 import skilltest.export_report as exporter
 
 
@@ -584,6 +584,122 @@ def test_export_individual_json_report_writes_file(tmp_path, monkeypatch):
     data = json.loads(output.read_text(encoding="utf-8"))
     assert data["run"]["record"]["run_id"] == "run-1"
 
+def test_export_individual_csv_report_writes_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_run_report_export",
+        lambda *args, **kwargs: {
+            "run": {
+                "record": {
+                    "run_id": "run-1",
+                    "task_id": "hello_world",
+                    "provider": "groq",
+                    "model": "test-model",
+                    "condition": "baseline",
+                    "agent_success": True,
+                    "evaluation_passed": True,
+                    "end_to_end_success": True,
+                    "_input_tokens": 10,
+                    "_output_tokens": 20,
+                    "_total_tokens": 30,
+                    "agent_result": {"duration_seconds": 1.5},
+                    "failure_category": None,
+                }
+            }
+        },
+    )
+
+    output = exporter.export_individual_csv_report(
+        tmp_path,
+        "run-1",
+        "benchmark_run",
+    )
+
+    assert output == tmp_path / "reports" / "runs" / "run-1.csv"
+
+    with output.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+
+    assert len(rows) == 1
+    assert rows[0]["run_id"] == "run-1"
+    assert rows[0]["end_to_end_success"] == "True"
+    assert rows[0]["total_tokens"] == "30"
+
+
+def test_export_individual_experiment_csv_report_writes_file(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        exporter,
+        "build_experiment_report_export",
+        lambda *args, **kwargs: {
+            "runs": [
+                {
+                    "record": {
+                        "run_id": "run-1",
+                        "task_id": "hello_world",
+                        "provider": "groq",
+                        "model": "test-model",
+                        "condition": "baseline",
+                        "agent_success": True,
+                        "evaluation_passed": True,
+                        "end_to_end_success": True,
+                        "_input_tokens": 10,
+                        "_output_tokens": 20,
+                        "_total_tokens": 30,
+                        "agent_result": {"duration_seconds": 1.5},
+                    }
+                },
+                {
+                    "record": {
+                        "run_id": "run-2",
+                        "task_id": "hello_world",
+                        "provider": "groq",
+                        "model": "test-model",
+                        "condition": "skill",
+                        "agent_success": True,
+                        "evaluation_passed": False,
+                        "end_to_end_success": False,
+                        "_input_tokens": 15,
+                        "_output_tokens": 25,
+                        "_total_tokens": 40,
+                        "agent_result": {"duration_seconds": 2.0},
+                    }
+                },
+            ]
+        },
+    )
+
+    output = exporter.export_individual_csv_report(
+        tmp_path,
+        "experiment-1",
+        "benchmark_experiment",
+    )
+
+    assert output == (
+        tmp_path / "reports" / "experiments" / "experiment-1.csv"
+    )
+
+    with output.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+
+    assert len(rows) == 2
+    assert rows[0]["run_id"] == "run-1"
+    assert rows[1]["run_id"] == "run-2"
+    assert rows[1]["end_to_end_success"] == "False"
+    assert rows[1]["total_tokens"] == "40"
+
+def test_export_individual_csv_report_rejects_unsupported_type(tmp_path):
+    with pytest.raises(
+        ValueError,
+        match="Unsupported individual report type",
+    ):
+        exporter.export_individual_csv_report(
+            tmp_path,
+            "report-1",
+            "archive",
+        )
 
 def test_export_individual_json_report_rejects_unsupported_type(tmp_path):
     import pytest

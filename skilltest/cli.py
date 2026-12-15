@@ -24,7 +24,8 @@ from skilltest.export_report import (
     export_html_report,
     export_txt_report,
     export_csv_report,
-    export_individual_json_report
+    export_individual_json_report,
+    export_individual_csv_report,
 )
 
 from skilltest.artifact_report import (
@@ -431,9 +432,15 @@ def _main():
                     f"--type {args.report_type} requires a report ID"
                 )
 
-            if args.format != "json":
+            exporters = {
+                "json": export_individual_json_report,
+                "csv": export_individual_csv_report,
+            }
+
+            if args.format not in exporters:
                 parser.error(
-                    "Individual benchmark reports currently support JSON only"
+                    "Individual benchmark reports currently support "
+                    "JSON and CSV only"
                 )
 
             reports = filter_reports(
@@ -453,7 +460,7 @@ def _main():
             try:
                 report = resolve_report(reports, args.report_id)
 
-                output_path = export_individual_json_report(
+                output_path = exporters[args.format](
                     runs_dir=args.runs_dir,
                     report_id=report["id"],
                     report_type=report["type"],
