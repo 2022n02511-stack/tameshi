@@ -101,7 +101,7 @@ def build_analysis_text_report(report):
         f"Total agents: {report.get('total_agents', len(agents))}",
         f"Completed: {report.get('completed', 0)}",
         f"Failed: {report.get('failed', 0)}",
-        f"Success rate: {report.get('success_rate', 0):.1f}%",
+        f"Execution success rate: {report.get('success_rate', 0):.1f}%",
         (
             "Total duration: "
             f"{report.get('total_duration_seconds', 0):.2f}s"
@@ -599,7 +599,7 @@ function copyButton(getText) {
   const items = [
     ["Status", runStatus.toUpperCase(), "run state", runCls(runStatus)],
     ["Agents", fmtInt(total), `${completed} completed`, ""],
-    ["Success rate", total ? successPct.toFixed(1) + "%" : NA, `${completed} of ${total}`, rateCls(ratio)],
+    ["Execution success rate", total ? successPct.toFixed(1) + "%" : NA, `${completed} of ${total}`, rateCls(ratio)],
     ["Failed", fmtInt(failed), other ? `${other} other` : "agents", failed ? "bad" : ""],
     ["Duration", fmtDur(duration), "total", ""],
     ["Tokens", fmtTok(totTok), `${fmtTok(inTok)} in \u00b7 ${fmtTok(outTok)} out`, ""]
