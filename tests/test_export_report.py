@@ -827,7 +827,140 @@ def test_export_individual_txt_report_rejects_unsupported_type(
             tmp_path,
             "report-1",
             "archive",
+ 
         )
+
+
+def test_export_individual_html_report_writes_run_report(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "report_type": "benchmark_run",
+        "generated_at": "2026-12-15T00:00:00+00:00",
+        "run": {
+            "record": {
+                "run_id": "run-1",
+                "task_id": "hello_world",
+                "provider": "groq",
+                "model": "test-model",
+                "end_to_end_success": True,
+            },
+            "artifacts": {
+                "agent_response": {
+                    "status": "available",
+                    "content": "Task completed successfully.",
+                },
+            },
+        },
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_run_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_html_report(
+        tmp_path,
+        "run-1",
+        "benchmark_run",
+    )
+
+    assert output == (
+        tmp_path / "reports" / "runs" / "run-1.html"
+    )
+
+    content = output.read_text(encoding="utf-8")
+
+    assert "<!DOCTYPE html>" in content
+    assert "run-1" in content
+    assert "hello_world" in content
+    assert "Task completed successfully." in content
+
+
+def test_export_individual_html_report_writes_experiment_report(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "report_type": "benchmark_experiment",
+        "generated_at": "2026-12-15T00:00:00+00:00",
+        "summary": {
+            "id": "experiment-1",
+            "task_id": "hello_world",
+        },
+        "artifacts": {},
+        "runs": [
+            {
+                "record": {"run_id": "run-1"},
+                "artifacts": {},
+            },
+            {
+                "record": {"run_id": "run-2"},
+                "artifacts": {},
+            },
+        ],
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_experiment_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_html_report(
+        tmp_path,
+        "experiment-1",
+        "benchmark_experiment",
+    )
+
+    assert output == (
+        tmp_path
+        / "reports"
+        / "experiments"
+        / "experiment-1.html"
+    )
+
+    content = output.read_text(encoding="utf-8")
+
+    assert "experiment-1" in content
+    assert "run-1" in content
+    assert "run-2" in content
+
+
+def test_export_individual_html_report_escapes_untrusted_content(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "report_type": "benchmark_run",
+        "generated_at": "2026-12-15T00:00:00+00:00",
+        "run": {
+            "record": {
+                "run_id": "run-1",
+                "model": "<script>alert('x')</script>",
+            },
+            "artifacts": {},
+        },
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_run_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_html_report(
+        tmp_path,
+        "run-1",
+        "benchmark_run",
+    )
+
+    content = output.read_text(encoding="utf-8")
+
+    assert "<script>alert('x')</script>" not in content
+    assert "\\u003cscript\\u003e" in content
 
 
 def test_export_individual_json_report_rejects_unsupported_type(tmp_path):
