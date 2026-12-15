@@ -373,6 +373,58 @@ def test_cli_resolves_builtin_experiment_resources(
     assert kwargs["skill_file"] == cli.resolve_skill_path("python")
     assert kwargs["control_file"] == cli.resolve_control_path("python")
 
+def test_cli_colors_benchmark_outcomes(monkeypatch, tmp_path):
+    adapter = MagicMock()
+    adapter.model = "mock-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=adapter),
+    )
+    monkeypatch.setattr(
+        cli,
+        "load_task",
+        MagicMock(return_value=MagicMock(id="test-task")),
+    )
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+
+    result = MagicMock(
+        agent_success=True,
+        evaluation_passed=False,
+        evaluation_error=None,
+        evaluation_output="Tests failed.",
+        provider="groq",
+        model="mock-model",
+        workspace="/tmp/workspace",
+        result_file="/tmp/result.json",
+    )
+    monkeypatch.setattr(cli, "run_task", MagicMock(return_value=result))
+
+    console = MagicMock()
+    monkeypatch.setattr(cli, "Console", MagicMock(return_value=console))
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--task", "buggy_calculator",
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    cli.main()
+
+    output = "\n".join(
+        str(call.args[0])
+        for call in console.print.call_args_list
+        if call.args
+    )
+
+    assert "[green]True[/]" in output
+    assert "[red]False[/]" in output
 
 def test_cli_accepts_custom_experiment_resource_paths(
     monkeypatch,

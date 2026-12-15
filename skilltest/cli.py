@@ -711,9 +711,11 @@ def _main():
         welcome_marker.parent.mkdir(parents=True, exist_ok=True)
         welcome_marker.touch()
 
-    print(f"Task: {task.id}")
-    print(f"Provider: {args.provider}")
-    print(f"Model: {adapter.model}")
+    console = Console()
+
+    console.print(f"[bold #4C8DFF]Task:[/] [bold]{task.id}[/]")
+    console.print(f"[bold #4C8DFF]Provider:[/] {args.provider}")
+    console.print(f"[bold #4C8DFF]Model:[/] {adapter.model}")
 
     # Experiment mode.
     if args.experiment:
@@ -737,7 +739,7 @@ def _main():
         return
 
     # Ordinary single-task mode.
-    print("\nRunning single benchmark...")
+    console.print("\n[yellow]Running single benchmark...[/]")
 
     result = run_task(
         task=task,
@@ -746,19 +748,42 @@ def _main():
         runs_dir=args.runs_dir,
     )
 
-    print("\n========== BENCHMARK RESULT ==========")
-    print(f"Agent execution successful: {result.agent_success}")
-    print(f"Task tests passed:           {result.evaluation_passed}")
-    print(f"Provider:                    {result.provider}")
-    print(f"Model:                       {result.model}")
-    print(f"Workspace:                   {result.workspace}")
-    print(f"Result file:                 {result.result_file}")
+
+    execution_color = "green" if result.agent_success else "red"
+
+    if result.evaluation_passed is None:
+        evaluation_text = "[yellow]Skipped[/]"
+    else:
+        evaluation_color = "green" if result.evaluation_passed else "red"
+        evaluation_text = (
+            f"[{evaluation_color}]{result.evaluation_passed}[/]"
+        )
+
+    end_to_end_success = (
+        result.agent_success and result.evaluation_passed is True
+    )
+    end_to_end_color = "green" if end_to_end_success else "red"
+
+    console.print("\n[bold #4C8DFF]========== BENCHMARK RESULT ==========[/]")
+    console.print(
+        f"Agent execution successful: [{execution_color}]{result.agent_success}[/]"
+    )
+    console.print(f"Task tests passed:           {evaluation_text}")
+    console.print(
+        f"End-to-end success:          [{end_to_end_color}]{end_to_end_success}[/]"
+    )
+    console.print(f"Provider:                    {result.provider}")
+    console.print(f"Model:                       {result.model}")
+    console.print(f"Workspace:                   {result.workspace}")
+    console.print(f"Result file:                 {result.result_file}")
 
     if result.evaluation_error:
-        print(f"Evaluation error:            {result.evaluation_error}")
+        console.print(
+            f"[yellow]Evaluation error: {result.evaluation_error}[/]"
+        )
 
-    print("\n========== EVALUATOR OUTPUT ==========")
-    print(result.evaluation_output)
+    console.print("\n[bold #4C8DFF]========== EVALUATOR OUTPUT ==========[]")
+    console.print(result.evaluation_output)
 
 def main():
     debug = "--debug" in sys.argv[1:]
