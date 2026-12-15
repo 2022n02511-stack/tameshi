@@ -972,3 +972,125 @@ def test_export_individual_json_report_rejects_unsupported_type(tmp_path):
             "report-1",
             "archive",
         )
+
+def test_calculate_summary_uses_independent_metric_denominators():
+    runs = {
+        "run-1": {
+            "agent_success": True,
+            "evaluation_passed": True,
+        },
+        "run-2": {
+            "agent_success": False,
+            "evaluation_passed": None,
+        },
+        "run-3": {
+            "agent_success": None,
+            "evaluation_passed": True,
+        },
+        "run-4": {},
+    }
+
+    summary = exporter.calculate_summary(runs)
+
+    assert summary["runs"] == 4
+    assert summary["execution_successes"] == 1
+    assert summary["execution_evaluated"] == 2
+    assert summary["evaluation_passed"] == 2
+    assert summary["evaluated"] == 2
+    assert summary["end_to_end"] == 1
+    assert summary["end_to_end_evaluated"] == 1
+
+def test_calculate_summary_derives_end_to_end_outcomes():
+    runs = {
+        "run-1": {
+            "agent_success": True,
+            "evaluation_passed": True,
+        },
+        "run-2": {
+            "agent_success": True,
+            "evaluation_passed": False,
+        },
+        "run-3": {
+            "agent_success": False,
+            "evaluation_passed": True,
+        },
+        "run-4": {
+            "agent_success": False,
+            "evaluation_passed": False,
+        },
+    }
+
+    summary = exporter.calculate_summary(runs)
+
+    assert summary["end_to_end"] == 1
+    assert summary["end_to_end_evaluated"] == 4
+
+def test_calculate_summary_prefers_explicit_end_to_end_outcomes():
+    runs = {
+        "run-1": {
+            "agent_success": True,
+            "evaluation_passed": True,
+            "end_to_end_success": False,
+        },
+        "run-2": {
+            "agent_success": False,
+            "evaluation_passed": False,
+            "end_to_end_success": True,
+        },
+        "run-3": {
+            "agent_success": True,
+            "evaluation_passed": True,
+            "end_to_end_success": "true",
+        },
+    }
+
+    summary = exporter.calculate_summary(runs)
+
+    assert summary["end_to_end"] == 1
+    assert summary["end_to_end_evaluated"] == 2
+
+def test_calculate_summary_excludes_booleans_from_numeric_totals():
+    runs = {
+        "run-1": {
+            "_input_tokens": 100,
+            "_output_tokens": 50,
+            "_total_tokens": 150,
+            "agent_result": {"duration_seconds": 10},
+        },
+        "run-2": {
+            "_input_tokens": True,
+            "_output_tokens": False,
+            "_total_tokens": True,
+            "agent_result": {"duration_seconds": True},
+        },
+        "run-3": {
+            "_input_tokens": 20,
+            "_output_tokens": 30,
+            "_total_tokens": 50,
+            "agent_result": {"duration_seconds": 20},
+        },
+    }
+
+    summary = exporter.calculate_summary(runs)
+
+    assert summary["input_tokens"] == 120
+    assert summary["output_tokens"] == 80
+    assert summary["total_tokens"] == 200
+    assert summary["average_duration"] == 15
+
+def test_calculate_summary_returns_none_without_numeric_data():
+    runs = {
+        "run-1": {
+            "_input_tokens": None,
+            "_output_tokens": "unknown",
+            "_total_tokens": True,
+            "agent_result": {"duration_seconds": None},
+        },
+    }
+
+    summary = exporter.calculate_summary(runs)
+
+    assert summary["input_tokens"] is None
+    assert summary["output_tokens"] is None
+    assert summary["total_tokens"] is None
+    assert summary["average_duration"] is None    
