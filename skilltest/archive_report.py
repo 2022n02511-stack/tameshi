@@ -135,22 +135,30 @@ def discover_archive(runs_dir, provider=None, model=None):
         if value:
             candidate = Path(value)
 
-            if candidate.is_absolute():
-                return candidate
-
-            # Support paths relative to the current directory,
-            # experiment directory, or runs archive.
             candidates = (
-                candidate,
-                experiment_dir / candidate,
-                root / candidate,
+                (candidate,)
+                if candidate.is_absolute()
+                else (
+                    candidate,
+                    experiment_dir / candidate,
+                    root / candidate,
+                )
             )
 
             for option in candidates:
-                if option.is_file():
-                    return option
+                try:
+                    resolved = option.resolve()
 
-            return experiment_dir / candidate
+                    if not resolved.is_relative_to(root.resolve()):
+                        continue
+
+                    if resolved.is_file():
+                        return resolved
+
+                except (OSError, RuntimeError, ValueError):
+                    continue
+
+            return experiment_dir / "runs" / str(run_id) / "result.json"
 
         return (
             experiment_dir / "runs" / str(run_id) / "result.json"
@@ -268,7 +276,8 @@ def discover_archive(runs_dir, provider=None, model=None):
                 ),
                 "status": manifest.get("status", "Unknown"),
                 "started_at": (
-                    min(experiment_dates) if experiment_dates else None
+                    min(experiment_dates, key=timestamp_sort_key)
+                    if experiment_dates else None
                 ),
             })
 

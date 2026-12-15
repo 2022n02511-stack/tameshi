@@ -1144,3 +1144,215 @@ def test_discover_archive_counts_declared_runs_only(tmp_path):
 
     assert archive["experiments"][0]["run_count"] == 2
     assert len(archive["issues"]["missing_results"]) == 2
+
+def test_discover_archive_keeps_first_duplicate_run(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    result_dir = experiment_dir / "runs" / "run-1"
+    standalone_dir = tmp_path / "run-1"
+
+    result_dir.mkdir(parents=True)
+    standalone_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "provider": "groq",
+            "runs": [{"run_id": "run-1"}],
+        }),
+        encoding="utf-8",
+    )
+
+    (result_dir / "result.json").write_text(
+        json.dumps({"run_id": "run-1", "marker": "experiment"}),
+        encoding="utf-8",
+    )
+
+    (standalone_dir / "result.json").write_text(
+        json.dumps({"run_id": "run-1", "marker": "standalone"}),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    assert archive["runs"]["run-1"]["marker"] == "experiment"
+    assert archive["runs"]["run-1"]["_source"] == "experiment"
+    assert archive["issues"]["duplicate_run_ids"] == ["run-1"]
+
+def test_discover_archive_filters_runs_without_changing_inventory(tmp_path):
+    for run_id, provider in [
+        ("run-1", "groq"),
+        ("run-2", "gemini"),
+    ]:
+        run_dir = tmp_path / run_id
+        run_dir.mkdir()
+
+        (run_dir / "result.json").write_text(
+            json.dumps({
+                "run_id": run_id,
+                "provider": provider,
+                "model": "test-model",
+            }),
+            encoding="utf-8",
+        )
+
+    archive = exporter.discover_archive(
+        tmp_path,
+        provider="groq",
+    )
+
+    assert list(archive["runs"]) == ["run-1"]
+    assert archive["total_discovered"] == 2
+    assert archive["inventory"]["result_files"] == 2
+
+def test_discover_archive_excludes_unknown_metadata_from_filters(tmp_path):
+    for run_id, metadata in [
+        ("run-1", {"provider": "groq", "model": "test-model"}),
+        ("run-2", {"model": "test-model"}),
+        ("run-3", {"provider": "groq"}),
+    ]:
+        run_dir = tmp_path / run_id
+        run_dir.mkdir()
+
+        (run_dir / "result.json").write_text(
+            json.dumps({"run_id": run_id, **metadata}),
+            encoding="utf-8",
+        )
+
+    archive = exporter.discover_archive(
+        tmp_path,
+        provider="groq",
+        model="test-model",
+    )
+
+    assert list(archive["runs"]) == ["run-1"]
+    assert archive["missing_provider"] == 1
+    assert archive["missing_model"] == 1
+    assert archive["total_discovered"] == 3
+
+def test_discover_archive_uses_chronological_experiment_start(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    runs = [
+        {
+            "run_id": "run-1",
+            "started_at": "2026-12-15T10:00:00+05:00",
+        },
+        {
+            "run_id": "run-2",
+            "started_at": "2026-12-15T06:00:00+00:00",
+        },
+    ]
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": runs,
+        }),
+        encoding="utf-8",
+    )
+
+    for run in runs:
+        result_dir = experiment_dir / "runs" / run["run_id"]
+        result_dir.mkdir(parents=True)
+
+        (result_dir / "result.json").write_text(
+            json.dumps(run),
+            encoding="utf-8",
+        )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    assert archive["experiments"][0]["started_at"] == (
+        "2026-12-15T10:00:00+05:00"
+    )
+def test_discover_archive_ignores_invalid_experiment_timestamps(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    runs = [
+        {"run_id": "run-1", "started_at": 12345},
+        {"run_id": "run-2", "started_at": ["invalid"]},
+        {"run_id": "run-3", "started_at": "not-a-timestamp"},
+        {"run_id": "run-4", "started_at": "2026-12-15T10:00:00+00:00"},
+    ]
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": runs,
+        }),
+        encoding="utf-8",
+    )
+
+    for run in runs:
+        result_dir = experiment_dir / "runs" / run["run_id"]
+        result_dir.mkdir(parents=True)
+
+        (result_dir / "result.json").write_text(
+            json.dumps(run),
+            encoding="utf-8",
+        )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    assert archive["experiments"][0]["started_at"] == (
+        "2026-12-15T10:00:00+00:00"
+    )    
+
+def test_discover_archive_rejects_external_result_path(tmp_path):
+    archive_dir = tmp_path / "archive"
+    experiment_dir = archive_dir / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    external_result = tmp_path / "external-result.json"
+    external_result.write_text(
+        json.dumps({"run_id": "run-1", "secret": "external"}),
+        encoding="utf-8",
+    )
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [{
+                "run_id": "run-1",
+                "result_file": str(external_result),
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert "run-1" not in archive["runs"]
+    assert len(archive["issues"]["missing_results"]) == 1
+
+def test_discover_archive_rejects_symlink_to_external_result(tmp_path):
+    archive_dir = tmp_path / "archive"
+    experiment_dir = archive_dir / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    external_result = tmp_path / "external-result.json"
+    external_result.write_text(
+        json.dumps({"run_id": "run-1", "secret": "external"}),
+        encoding="utf-8",
+    )
+
+    linked_result = experiment_dir / "external-link.json"
+    linked_result.symlink_to(external_result)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [{
+                "run_id": "run-1",
+                "result_file": "external-link.json",
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert "run-1" not in archive["runs"]
+    assert len(archive["issues"]["missing_results"]) == 1
