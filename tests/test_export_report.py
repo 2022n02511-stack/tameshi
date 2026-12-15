@@ -1122,3 +1122,25 @@ def test_discover_archive_handles_non_dict_manifest(tmp_path):
 
     assert len(archive["runs"]) == 1
     assert archive["experiments"][0]["status"] == "Unknown"
+
+def test_discover_archive_counts_declared_runs_only(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [
+                {"run_id": "run-1"},
+                {"run_id": "run-2"},
+                None,
+                "invalid",
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    assert archive["experiments"][0]["run_count"] == 2
+    assert len(archive["issues"]["missing_results"]) == 2

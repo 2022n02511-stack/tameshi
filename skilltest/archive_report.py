@@ -262,7 +262,10 @@ def discover_archive(runs_dir, provider=None, model=None):
                 "provider": experiment_provider or "Unknown",
                 "model": experiment_model or "Unknown",
                 "repetitions": experiment.get("repetitions"),
-                "run_count": len(experiment_runs),
+                "run_count": sum(
+                    isinstance(run, dict)
+                    for run in experiment_runs
+                ),
                 "status": manifest.get("status", "Unknown"),
                 "started_at": (
                     min(experiment_dates) if experiment_dates else None
