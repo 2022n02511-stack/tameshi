@@ -375,6 +375,122 @@ def export_individual_csv_report(
     return output_path
 
 
+def build_individual_text_report(data):
+    """Render one benchmark run or experiment as plain text."""
+    lines = [
+        "TAMESHI BENCHMARK REPORT",
+        "=" * 60,
+        f"Report type: {data.get('report_type', '-')}",
+        f"Generated at: {data.get('generated_at', '-')}",
+        "",
+    ]
+
+    if data.get("report_type") == "benchmark_run":
+        runs = [data.get("run", {})]
+    else:
+        summary = data.get("summary") or {}
+        lines.extend([
+            "EXPERIMENT SUMMARY",
+            "-" * 60,
+        ])
+
+        for key, value in summary.items():
+            if not key.startswith("_"):
+                lines.append(f"{key}: {value}")
+
+        lines.append("")
+        runs = data.get("runs", [])
+
+    for index, item in enumerate(runs, start=1):
+        record = item.get("record") or {}
+        artifacts = item.get("artifacts") or {}
+        agent_result = record.get("agent_result") or {}
+
+        lines.extend([
+            f"RUN {index}",
+            "-" * 60,
+        ])
+
+        fields = [
+            ("Run ID", record.get("run_id")),
+            ("Task ID", record.get("task_id")),
+            ("Provider", record.get("provider")),
+            ("Model", record.get("model")),
+            ("Condition", record.get("condition")),
+            ("Agent success", record.get("agent_success")),
+            ("Evaluation passed", record.get("evaluation_passed")),
+            ("End-to-end success", record.get("end_to_end_success")),
+            ("Input tokens", record.get("_input_tokens")),
+            ("Output tokens", record.get("_output_tokens")),
+            ("Total tokens", record.get("_total_tokens")),
+            ("Duration (seconds)", agent_result.get("duration_seconds")),
+            (
+                "Failure category",
+                record.get("failure_category")
+                or agent_result.get("failure_category"),
+            ),
+        ]
+
+        for label, value in fields:
+            lines.append(f"{label}: {value if value is not None else '-'}")
+
+        lines.extend(["", "ARTIFACTS"])
+
+        for name, artifact in artifacts.items():
+            if isinstance(artifact, dict):
+                lines.append(
+                    f"{name}: {artifact.get('status', 'unknown')}"
+                )
+
+        response = artifacts.get("agent_response") or {}
+        if response.get("content"):
+            lines.extend([
+                "",
+                "AGENT RESPONSE",
+                "-" * 60,
+                response["content"],
+            ])
+
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def export_individual_txt_report(
+    runs_dir,
+    report_id,
+    report_type,
+    output_path=None,
+):
+    """Export one benchmark run or experiment as plain text."""
+    root = Path(runs_dir)
+
+    if report_type == "benchmark_run":
+        data = build_run_report_export(root, report_id)
+        report_folder = "runs"
+    elif report_type == "benchmark_experiment":
+        data = build_experiment_report_export(root, report_id)
+        report_folder = "experiments"
+    else:
+        raise ValueError(
+            f"Unsupported individual report type: {report_type}"
+        )
+
+    if output_path is None:
+        output_path = (
+            root / "reports" / report_folder / f"{report_id}.txt"
+        )
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        build_individual_text_report(data),
+        encoding="utf-8",
+    )
+
+    return output_path
+
+
 def build_archive_export(runs_dir, provider=None, model=None):
     """Build the complete machine-readable archive export."""
     root = Path(runs_dir).resolve()

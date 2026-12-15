@@ -699,7 +699,136 @@ def test_export_individual_csv_report_rejects_unsupported_type(tmp_path):
             tmp_path,
             "report-1",
             "archive",
+ 
         )
+
+
+def test_export_individual_txt_report_writes_run_report(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+    "report_type": "benchmark_run",
+    "generated_at": "2026-12-15T00:00:00+00:00",
+    "run": {
+        "record": {
+            "run_id": "run-1",
+            "task_id": "hello_world",
+            "provider": "groq",
+            "model": "test-model",
+            "agent_success": True,
+            "evaluation_passed": True,
+            "end_to_end_success": True,
+            "_total_tokens": 150,
+        },
+        "artifacts": {
+            "agent_response": {
+                "status": "available",
+                "content": "Task completed successfully.",
+            },
+        },
+    },
+}
+
+    monkeypatch.setattr(
+        exporter,
+        "build_run_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_txt_report(
+        tmp_path,
+        "run-1",
+        "benchmark_run",
+    )
+
+    assert output == (
+        tmp_path / "reports" / "runs" / "run-1.txt"
+    )
+
+    content = output.read_text(encoding="utf-8")
+
+    assert "run-1" in content
+    assert "hello_world" in content
+    assert "groq" in content
+    assert "150" in content
+    assert "Task completed successfully." in content
+
+
+def test_export_individual_txt_report_writes_experiment_report(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "summary": {
+            "id": "experiment-1",
+            "task_id": "hello_world",
+            "provider": "groq",
+            "model": "test-model",
+        },
+        "artifacts": {
+            "experiment": {
+                "status": "available",
+                "data": {"name": "Test experiment"},
+            },
+        },
+        "runs": [
+            {
+                "record": {
+                    "run_id": "run-1",
+                    "end_to_end_success": True,
+                },
+                "artifacts": {},
+            },
+            {
+                "record": {
+                    "run_id": "run-2",
+                    "end_to_end_success": False,
+                },
+                "artifacts": {},
+            },
+        ],
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_experiment_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_txt_report(
+        tmp_path,
+        "experiment-1",
+        "benchmark_experiment",
+    )
+
+    assert output == (
+        tmp_path
+        / "reports"
+        / "experiments"
+        / "experiment-1.txt"
+    )
+
+    content = output.read_text(encoding="utf-8")
+
+    assert "experiment-1" in content
+    assert "run-1" in content
+    assert "run-2" in content
+
+
+def test_export_individual_txt_report_rejects_unsupported_type(
+    tmp_path,
+):
+    with pytest.raises(
+        ValueError,
+        match="Unsupported individual report type",
+    ):
+        exporter.export_individual_txt_report(
+            tmp_path,
+            "report-1",
+            "archive",
+        )
+
 
 def test_export_individual_json_report_rejects_unsupported_type(tmp_path):
     import pytest

@@ -26,6 +26,7 @@ from skilltest.export_report import (
     export_csv_report,
     export_individual_json_report,
     export_individual_csv_report,
+    export_individual_txt_report
 )
 
 from skilltest.artifact_report import (
@@ -435,6 +436,7 @@ def _main():
             exporters = {
                 "json": export_individual_json_report,
                 "csv": export_individual_csv_report,
+                "txt": export_individual_txt_report,
             }
 
             if args.format not in exporters:
