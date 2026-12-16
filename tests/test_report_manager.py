@@ -322,3 +322,51 @@ def test_select_reports_empty_selection():
     assert report_manager.select_reports(
         sample_reports(), []
     ) == []
+
+def test_discover_orchestration_handles_invalid_summary(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        report_manager,
+        "discover_archive",
+        lambda runs_dir: {"runs": {}, "experiments": []},
+    )
+
+    for run_id, summary in [
+        ("list-summary", []),
+        ("none-summary", None),
+        ("string-summary", "invalid"),
+    ]:
+        write_json(
+            tmp_path / "orchestration" / run_id / "report.json",
+            {
+                "orchestration_id": run_id,
+                "summary": summary,
+            },
+        )
+
+    reports = report_manager.discover_reports(tmp_path)
+
+    assert len(reports) == 3
+    assert all(report["status"] == "failed" for report in reports)
+
+def test_discover_reports_handles_out_of_range_numeric_timestamp(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        report_manager,
+        "discover_archive",
+        lambda runs_dir: {"runs": {}, "experiments": []},
+    )
+
+    write_json(
+        tmp_path / "analysis" / "run-1" / "summary.json",
+        {
+            "run_id": "run-1",
+            "status": "completed",
+            "generated_at": 1e100,
+        },
+    )
+
+    reports = report_manager.discover_reports(tmp_path)
+
+    assert len(reports) == 1
+    assert reports[0]["id"] == "run-1"

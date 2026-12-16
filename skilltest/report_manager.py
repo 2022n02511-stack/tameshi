@@ -109,7 +109,9 @@ def discover_reports(runs_dir):
             if not report:
                 continue
 
-            summary = report.get("summary", {})
+            summary = report.get("summary")
+            if not isinstance(summary, dict):
+                summary = {}
 
             reports.append({
                 "type": "orchestration",
@@ -121,25 +123,31 @@ def discover_reports(runs_dir):
                 "model": None,
                 "task": None,
                 "status": (
-                    "completed"
-                    if summary.get("failed", 0) == 0
-                    and summary.get("other", 0) == 0
-                    else "failed"
-                ),
+                        "completed"
+                        if summary
+                        and summary.get("failed", 0) == 0
+                        and summary.get("other", 0) == 0
+                        else "failed"
+                    ),
                 "path": str(report_path),
             })
 
-    reports.sort(
-        key=lambda report: (
-            _timestamp(report["timestamp"])
-            if isinstance(report["timestamp"], str)
-            else datetime.fromtimestamp(
-                report["timestamp"], tz=timezone.utc
-            ) if isinstance(report["timestamp"], (int, float))
-            else datetime.min.replace(tzinfo=timezone.utc)
-        ),
-        reverse=True,
-    )
+    def sort_key(report):
+        value = report.get("timestamp")
+
+        if isinstance(value, str):
+            parsed = _timestamp(value)
+            return parsed or datetime.min.replace(tzinfo=timezone.utc)
+
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            try:
+                return datetime.fromtimestamp(value, tz=timezone.utc)
+            except (OverflowError, OSError, ValueError):
+                pass
+
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+    reports.sort(key=sort_key, reverse=True)
 
     return reports
 

@@ -43,6 +43,24 @@ def safe_relative_path(path, root):
 
     return None
 
+def safe_artifact_path(path, root):
+    """Resolve an artifact path only when it remains inside root."""
+    if not path:
+        return None
+
+    try:
+        candidate = Path(path).resolve(strict=True)
+        resolved_root = Path(root).resolve(strict=True)
+
+        if not candidate.is_relative_to(resolved_root):
+            return None
+
+        if not candidate.is_file():
+            return None
+
+        return candidate
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return None
 
 def workspace_inventory(workspace_path, root):
     """List workspace files without including their contents."""
@@ -108,7 +126,11 @@ def build_run_export(record, runs_root):
 
     # Never read artifacts beside a result file outside the archive.
     run_dir = Path(result_file).resolve().parent if result_relative else None
-    prompt_path = run_dir / "prompt.txt" if run_dir else None
+    prompt_path = (
+        safe_artifact_path(run_dir / "prompt.txt", runs_root)
+        if run_dir
+        else None
+    )
 
     workspace_path = record.get("workspace")
 
@@ -185,7 +207,21 @@ def load_experiment_artifacts(runs_root, experiment_id):
         ("experiment", "experiment.json"),
         ("manifest", "experiment_manifest.json"),
     ):
-        path = experiment_dir / filename
+        path = safe_artifact_path(
+            experiment_dir / filename,
+            experiments_root,
+        )
+
+        if path is None:
+          result[key] = {
+              "status": (
+                  "unreadable"
+                  if (experiment_dir / filename).is_symlink()
+                  else "missing"
+              ),
+              "data": None,
+          }
+          continue
 
         try:
             with path.open(encoding="utf-8") as file:

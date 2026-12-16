@@ -1832,3 +1832,47 @@ def test_calculate_summary_handles_invalid_agent_result():
 
     assert summary["runs"] == 1
     assert summary["average_duration"] is None
+
+def test_build_run_export_rejects_external_prompt_symlink(tmp_path):
+    runs_root = tmp_path / "runs"
+    run_dir = runs_root / "run-1"
+    run_dir.mkdir(parents=True)
+
+    external_prompt = tmp_path / "external-prompt.txt"
+    external_prompt.write_text("external secret", encoding="utf-8")
+    (run_dir / "prompt.txt").symlink_to(external_prompt)
+
+    result_file = run_dir / "result.json"
+    result_file.write_text("{}", encoding="utf-8")
+
+    exported = exporter.build_run_export(
+        {
+            "_result_file": str(result_file),
+            "agent_result": {},
+        },
+        runs_root,
+    )
+
+    assert exported["artifacts"]["prompt"]["status"] != "available"
+    assert exported["artifacts"]["prompt"]["content"] is None
+
+
+def test_load_experiment_artifacts_rejects_external_metadata_symlinks(
+    tmp_path,
+):
+    runs_root = tmp_path / "runs"
+    experiment_dir = runs_root / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    external_metadata = tmp_path / "external.json"
+    external_metadata.write_text('{"secret": true}', encoding="utf-8")
+
+    (experiment_dir / "experiment.json").symlink_to(external_metadata)
+    (experiment_dir / "experiment_manifest.json").symlink_to(
+        external_metadata
+    )
+
+    artifacts = exporter.load_experiment_artifacts(runs_root, "exp-1")
+
+    assert artifacts["experiment"]["status"] != "available"
+    assert artifacts["manifest"]["status"] != "available"

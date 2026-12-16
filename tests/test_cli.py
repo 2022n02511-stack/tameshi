@@ -728,3 +728,55 @@ def test_reports_show_benchmark_run_by_position(monkeypatch):
         run_id="run-222",
         full=False,
     )    
+
+@pytest.mark.parametrize(
+    "report_id, report_type, reports",
+    [
+        (
+            "unknown-id",
+            "benchmark_run",
+            [{"id": "run-123", "type": "benchmark_run"}],
+        ),
+        (
+            "run-123",
+            "benchmark_experiment",
+            [{"id": "run-123", "type": "benchmark_run"}],
+        ),
+    ],
+)
+def test_reports_export_rejects_unknown_or_mismatched_report(
+    monkeypatch, report_id, report_type, reports
+):
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", report_id,
+            "--type", report_type,
+            "--format", "json",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("report_type", ["archive", "comparison"])
+def test_reports_export_bulk_rejects_report_id(monkeypatch, report_type):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", "some-id",
+            "--type", report_type,
+            "--format", "csv",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
