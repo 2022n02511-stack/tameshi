@@ -1356,3 +1356,479 @@ def test_discover_archive_rejects_symlink_to_external_result(tmp_path):
 
     assert "run-1" not in archive["runs"]
     assert len(archive["issues"]["missing_results"]) == 1
+
+def test_discover_archive_keeps_mixed_experiment_when_run_matches_filter(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    experiment_dir = archive_dir / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "provider": "groq",
+            "model": "model-a",
+            "runs": [
+                {
+                    "run_id": "run-1",
+                    "provider": "gemini",
+                    "model": "model-b",
+                    "result_file": "runs/run-1/result.json",
+                },
+                {
+                    "run_id": "run-2",
+                    "provider": "groq",
+                    "model": "model-a",
+                    "result_file": "runs/run-2/result.json",
+                },
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    for run_id, provider, model in [
+        ("run-1", "gemini", "model-b"),
+        ("run-2", "groq", "model-a"),
+    ]:
+        result_dir = experiment_dir / "runs" / run_id
+        result_dir.mkdir(parents=True)
+        (result_dir / "result.json").write_text(
+            json.dumps({
+                "run_id": run_id,
+                "provider": provider,
+                "model": model,
+            }),
+            encoding="utf-8",
+        )
+
+    archive = exporter.discover_archive(
+        archive_dir,
+        provider="gemini",
+    )
+
+    assert set(archive["runs"]) == {"run-1"}
+    assert [item["id"] for item in archive["experiments"]] == ["exp-1"]
+
+def test_discover_archive_uses_directory_name_for_missing_experiment_id(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    experiment_dir = archive_dir / "experiments" / "exp-1"
+    result_dir = experiment_dir / "runs" / "run-1"
+    result_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": None,
+            "provider": "groq",
+            "model": "model-a",
+            "runs": [{
+                "run_id": "run-1",
+                "result_file": "runs/run-1/result.json",
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    (result_dir / "result.json").write_text(
+        json.dumps({
+            "run_id": "run-1",
+            "provider": "groq",
+            "model": "model-a",
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(
+        archive_dir,
+        provider="groq",
+    )
+
+    assert archive["experiments"][0]["id"] == "exp-1"
+
+def test_discover_archive_handles_duplicate_experiment_ids(tmp_path):
+    archive_dir = tmp_path / "archive"
+    experiments_dir = archive_dir / "experiments"
+
+    for directory_name, provider in [
+        ("exp-1", "groq"),
+        ("exp-2", "gemini"),
+    ]:
+        experiment_dir = experiments_dir / directory_name
+        result_dir = experiment_dir / "runs" / f"run-{directory_name}"
+        result_dir.mkdir(parents=True)
+
+        (experiment_dir / "experiment.json").write_text(
+            json.dumps({
+                "experiment_id": "duplicate-id",
+                "provider": provider,
+                "model": "model-a",
+                "runs": [{
+                    "run_id": f"run-{directory_name}",
+                    "result_file": (
+                        f"runs/run-{directory_name}/result.json"
+                    ),
+                }],
+            }),
+            encoding="utf-8",
+        )
+
+        (result_dir / "result.json").write_text(
+            json.dumps({
+                "run_id": f"run-{directory_name}",
+                "provider": provider,
+                "model": "model-a",
+            }),
+            encoding="utf-8",
+        )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert len(archive["experiments"]) == 2
+    assert len(archive["runs"]) == 2
+    assert {
+        record["_experiment_id"]
+        for record in archive["runs"].values()
+    } == {"duplicate-id"}
+
+def test_discover_archive_filters_duplicate_experiment_ids_by_directory(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    experiments_dir = archive_dir / "experiments"
+
+    for directory_name, provider in [
+        ("exp-1", "groq"),
+        ("exp-2", "gemini"),
+    ]:
+        experiment_dir = experiments_dir / directory_name
+        result_dir = experiment_dir / "runs" / "run-1"
+        result_dir.mkdir(parents=True)
+
+        (experiment_dir / "experiment.json").write_text(
+            json.dumps({
+                "experiment_id": "duplicate-id",
+                "provider": provider,
+                "model": "model-a",
+                "runs": [{
+                    "run_id": f"run-{directory_name}",
+                    "result_file": "runs/run-1/result.json",
+                }],
+            }),
+            encoding="utf-8",
+        )
+
+        (result_dir / "result.json").write_text(
+            json.dumps({
+                "run_id": f"run-{directory_name}",
+                "provider": provider,
+                "model": "model-a",
+            }),
+            encoding="utf-8",
+        )
+
+    archive = exporter.discover_archive(
+        archive_dir,
+        provider="gemini",
+    )
+
+    assert set(archive["runs"]) == {"run-exp-2"}
+    assert len(archive["experiments"]) == 1
+    assert archive["experiments"][0]["provider"] == "gemini"
+
+def test_discover_archive_returns_none_for_only_invalid_experiment_timestamps(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    experiment_dir = archive_dir / "experiments" / "exp-1"
+    runs_dir = experiment_dir / "runs"
+
+    for index, timestamp in enumerate([
+        12345,
+        ["invalid"],
+        "not-a-timestamp",
+    ]):
+        result_dir = runs_dir / f"run-{index}"
+        result_dir.mkdir(parents=True)
+
+        (result_dir / "result.json").write_text(
+            json.dumps({
+                "run_id": f"run-{index}",
+                "provider": "groq",
+                "model": "model-a",
+                "started_at": timestamp,
+            }),
+            encoding="utf-8",
+        )
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "provider": "groq",
+            "model": "model-a",
+            "runs": [
+                {
+                    "run_id": f"run-{index}",
+                    "result_file": f"runs/run-{index}/result.json",
+                }
+                for index in range(3)
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert len(archive["experiments"]) == 1
+    assert archive["experiments"][0]["started_at"] is None
+
+def test_discover_archive_rejects_symlinked_experiment_directory(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    experiments_dir = archive_dir / "experiments"
+    experiments_dir.mkdir(parents=True)
+
+    external_dir = tmp_path / "external"
+    result_dir = external_dir / "runs" / "run-1"
+    result_dir.mkdir(parents=True)
+
+    (external_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "external-exp",
+            "runs": [{"run_id": "run-1"}],
+        }),
+        encoding="utf-8",
+    )
+
+    (result_dir / "result.json").write_text(
+        json.dumps({"run_id": "run-1", "provider": "groq"}),
+        encoding="utf-8",
+    )
+
+    (experiments_dir / "exp-link").symlink_to(
+        external_dir,
+        target_is_directory=True,
+    )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert "run-1" not in archive["runs"]
+
+def test_discover_archive_handles_unhashable_standalone_run_id(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    run_dir = archive_dir / "run-1"
+    run_dir.mkdir(parents=True)
+
+    (run_dir / "result.json").write_text(
+        json.dumps({
+            "run_id": ["invalid"],
+            "provider": "groq",
+            "model": "model-a",
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert set(archive["runs"]) == {"run-1"}
+
+def test_discover_archive_rejects_symlinked_fallback_runs_directory(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    experiment_dir = archive_dir / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    external_runs = tmp_path / "external-runs"
+    result_dir = external_runs / "run-1"
+    result_dir.mkdir(parents=True)
+
+    (result_dir / "result.json").write_text(
+        json.dumps({
+            "run_id": "run-1",
+            "provider": "groq",
+            "model": "model-a",
+        }),
+        encoding="utf-8",
+    )
+
+    (experiment_dir / "runs").symlink_to(
+        external_runs,
+        target_is_directory=True,
+    )
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [{"run_id": "run-1"}],
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert "run-1" not in archive["runs"]
+
+
+def test_discover_archive_rejects_run_id_path_traversal(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    experiment_dir = archive_dir / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    external_dir = tmp_path / "outside-run"
+    external_dir.mkdir()
+
+    (external_dir / "result.json").write_text(
+        json.dumps({
+            "run_id": "outside-run",
+            "provider": "groq",
+            "model": "model-a",
+        }),
+        encoding="utf-8",
+    )
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [{
+                "run_id": "../../../../outside-run",
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert "outside-run" not in archive["runs"]
+
+def test_discover_archive_rejects_external_standalone_result_symlink(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    run_dir = archive_dir / "run-1"
+    run_dir.mkdir(parents=True)
+
+    external_result = tmp_path / "external-result.json"
+    external_result.write_text(
+        json.dumps({
+            "run_id": "run-1",
+            "provider": "groq",
+            "model": "model-a",
+        }),
+        encoding="utf-8",
+    )
+
+    (run_dir / "result.json").symlink_to(external_result)
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert "run-1" not in archive["runs"]
+    assert archive["inventory"]["result_files"] == 0
+
+def test_discover_archive_rejects_external_experiment_metadata_symlink(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    experiment_dir = archive_dir / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    external_experiment = tmp_path / "external-experiment.json"
+    external_experiment.write_text(
+        json.dumps({
+            "experiment_id": "external-exp",
+            "runs": [],
+        }),
+        encoding="utf-8",
+    )
+
+    (experiment_dir / "experiment.json").symlink_to(
+        external_experiment
+    )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert archive["experiments"] == []
+    assert archive["inventory"]["experiment_records"] == 0
+
+def test_discover_archive_counts_experiment_directories(tmp_path):
+    experiments_dir = tmp_path / "experiments"
+    (experiments_dir / "exp-1").mkdir(parents=True)
+    (experiments_dir / "exp-2").mkdir()
+
+    archive = exporter.discover_archive(tmp_path)
+
+    assert archive["inventory"]["experiment_directories"] == 2
+
+def test_discover_archive_rejects_symlinked_experiments_root(
+    tmp_path,
+):
+    archive_dir = tmp_path / "archive"
+    archive_dir.mkdir()
+
+    external_dir = tmp_path / "external-experiments"
+    experiment_dir = external_dir / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "external-exp",
+            "runs": [],
+        }),
+        encoding="utf-8",
+    )
+
+    (experiment_dir / "experiment_manifest.json").write_text(
+        json.dumps({"status": "completed"}),
+        encoding="utf-8",
+    )
+
+    (archive_dir / "experiments").symlink_to(
+        external_dir,
+        target_is_directory=True,
+    )
+
+    archive = exporter.discover_archive(archive_dir)
+
+    assert archive["experiments"] == []
+    assert archive["inventory"]["experiment_directories"] == 0
+    assert archive["inventory"]["experiment_records"] == 0
+    assert archive["inventory"]["manifests"] == 0
+
+def test_discover_archive_handles_invalid_result_path_types(
+    tmp_path,
+):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [
+                {"run_id": "run-int", "result_file": 123},
+                {"run_id": "run-list", "result_file": ["invalid"]},
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    assert archive["runs"] == {}
+    assert len(archive["issues"]["missing_results"]) == 2
+
+
+def test_calculate_summary_handles_invalid_agent_result():
+    summary = exporter.calculate_summary({
+        "run-1": {
+            "agent_result": ["invalid"],
+        },
+    })
+
+    assert summary["runs"] == 1
+    assert summary["average_duration"] is None

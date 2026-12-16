@@ -106,63 +106,98 @@ def discover_archive(runs_dir, provider=None, model=None):
     experiments_dir = root / "experiments"
 
     # Count physical artifacts independently of metadata references.
-    if experiments_dir.exists():
+    if (
+        experiments_dir.exists()
+        and not experiments_dir.is_symlink()
+    ):
         for directory in experiments_dir.iterdir():
-            if not directory.is_dir():
+            if not directory.is_dir() or directory.is_symlink():
                 continue
 
             inventory["experiment_directories"] += 1
+
+            experiment_record = directory / "experiment.json"
+            manifest = directory / "experiment_manifest.json"
+
             inventory["experiment_records"] += (
-                directory / "experiment.json"
-            ).is_file()
+                experiment_record.is_file()
+                and not experiment_record.is_symlink()
+            )
             inventory["manifests"] += (
-                directory / "experiment_manifest.json"
-            ).is_file()
-
-    if root.exists():
-        result_paths = list(root.rglob("result.json"))
-        inventory["result_files"] = sum(
-            path.is_file() for path in result_paths
-        )
-        inventory["prompts"] = sum(
-            path.is_file() for path in root.rglob("prompt.txt")
-        )
-        inventory["workspaces"] = sum(
-            path.is_dir() for path in root.rglob("workspace")
-        )
-
-    def resolve_result_path(value, experiment_dir, run_id):
-        if value:
-            candidate = Path(value)
-
-            candidates = (
-                (candidate,)
-                if candidate.is_absolute()
-                else (
-                    candidate,
-                    experiment_dir / candidate,
-                    root / candidate,
-                )
+                manifest.is_file()
+                and not manifest.is_symlink()
             )
 
+    if root.exists():
+        inventory["result_files"] = sum(
+            path.is_file() and not path.is_symlink()
+            for path in root.rglob("result.json")
+        )
+        inventory["prompts"] = sum(
+            path.is_file() and not path.is_symlink()
+            for path in root.rglob("prompt.txt")
+        )
+        inventory["workspaces"] = sum(
+            path.is_dir() and not path.is_symlink()
+            for path in root.rglob("workspace")
+        )
+
+    def validate_archive_file(path):
+        try:
+            path = Path(path)
+
+            if path.is_symlink():
+                return None
+
+            resolved = path.resolve(strict=True)
+
+            if not resolved.is_relative_to(root.resolve()):
+                return None
+
+            if not resolved.is_file():
+                return None
+
+            return resolved
+
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+    def resolve_result_path(value, experiment_dir, run_id):
+        if isinstance(value, (str, Path)) and value:
+            try:
+                candidate = Path(value)
+            except (TypeError, ValueError, OSError):
+                candidate = None
+
+            if candidate is not None:
+
+                candidates = (
+                    (candidate,)
+                    if candidate.is_absolute()
+                    else (
+                        candidate,
+                        experiment_dir / candidate,
+                        root / candidate,
+                    )
+                )
+
             for option in candidates:
-                try:
-                    resolved = option.resolve()
+                resolved = validate_archive_file(option)
 
-                    if not resolved.is_relative_to(root.resolve()):
-                        continue
+                if resolved is not None:
+                    return resolved
 
-                    if resolved.is_file():
-                        return resolved
-
-                except (OSError, RuntimeError, ValueError):
-                    continue
-
-            return experiment_dir / "runs" / str(run_id) / "result.json"
-
-        return (
+        fallback = (
             experiment_dir / "runs" / str(run_id) / "result.json"
         )
+
+        return validate_archive_file(fallback)
+
+    def normalize_run_id(value, fallback):
+        if isinstance(value, str) and value.strip():
+            return value
+
+        return fallback
 
     def add_run(run_id, record):
         if run_id in runs:
@@ -174,11 +209,18 @@ def discover_archive(runs_dir, provider=None, model=None):
     # Discover experiment records and their nested runs.
     if experiments_dir.exists():
         for directory in sorted(experiments_dir.iterdir()):
-            if not directory.is_dir():
+            if not directory.is_dir() or directory.is_symlink():
                 continue
 
             experiment_path = directory / "experiment.json"
-            experiment = load_json(experiment_path)
+            validated_experiment_path = validate_archive_file(
+                experiment_path
+            )
+            experiment = (
+                load_json(validated_experiment_path)
+                if validated_experiment_path is not None
+                else {}
+            )
 
             if not isinstance(experiment, dict) or not experiment:
                 issues["invalid_experiments"].append(str(experiment_path))
@@ -191,8 +233,13 @@ def discover_archive(runs_dir, provider=None, model=None):
             if not isinstance(experiment_runs, list):
                 experiment_runs = []
 
-            manifest = load_json(
+            manifest_path = validate_archive_file(
                 directory / "experiment_manifest.json"
+            )
+            manifest = (
+                load_json(manifest_path)
+                if manifest_path is not None
+                else {}
             )
 
             if not isinstance(manifest, dict):
@@ -211,10 +258,16 @@ def discover_archive(runs_dir, provider=None, model=None):
                     run_id,
                 )
 
-                if not result_path.is_file():
+                if result_path is None or not result_path.is_file():
                     issues["missing_results"].append({
                         "run_id": run_id or "Unknown",
-                        "path": str(result_path),
+                        "path": (
+                            str(result_path)
+                            if result_path is not None
+                            else str(
+                                directory / "runs" / str(run_id) / "result.json"
+                            )
+                        ),
                     })
                     continue
 
@@ -227,19 +280,18 @@ def discover_archive(runs_dir, provider=None, model=None):
                     })
                     continue
 
-                actual_run_id = (
-                    record.get("run_id") or run_id
+                actual_run_id = normalize_run_id(
+                    record.get("run_id") or run_id,
+                    result_path.parent.name,
                 )
-
-                if not actual_run_id:
-                    actual_run_id = result_path.parent.name
 
                 agent = record.get("agent_result") or {}
                 if not isinstance(agent, dict):
                     agent = {}
 
                 started_at = record.get("started_at")
-                if started_at:
+
+                if started_at and timestamp_sort_key(started_at)[0] != 2:
                     experiment_dates.append(started_at)
 
                 record = {
@@ -256,6 +308,7 @@ def discover_archive(runs_dir, provider=None, model=None):
                     "_experiment_id": (
                         experiment.get("experiment_id") or directory.name
                     ),
+                    "_experiment_directory": directory.name,
                     "_result_file": str(result_path),
                     "_input_tokens": agent.get("input_tokens"),
                     "_output_tokens": agent.get("output_tokens"),
@@ -265,7 +318,7 @@ def discover_archive(runs_dir, provider=None, model=None):
                 add_run(actual_run_id, record)
 
             experiments.append({
-                "id": experiment.get("experiment_id", directory.name),
+                "id": experiment.get("experiment_id") or directory.name,
                 "task": experiment.get("task_id", "Unknown"),
                 "provider": experiment_provider or "Unknown",
                 "model": experiment_model or "Unknown",
@@ -279,17 +332,20 @@ def discover_archive(runs_dir, provider=None, model=None):
                     min(experiment_dates, key=timestamp_sort_key)
                     if experiment_dates else None
                 ),
+                "_directory_name": directory.name,
             })
 
     # Discover standalone runs only at the root level.
     # Nested experiment runs are intentionally excluded here.
     if root.exists():
         for directory in sorted(root.iterdir()):
-            if not directory.is_dir() or directory.name == "experiments":
+            if (not directory.is_dir() or directory.is_symlink() or directory.name == "experiments"):
                 continue
 
-            result_path = directory / "result.json"
-            if not result_path.is_file():
+            result_path = validate_archive_file(
+                directory / "result.json"
+            )
+            if result_path is None:
                 continue
 
             record = load_json(result_path)
@@ -301,7 +357,10 @@ def discover_archive(runs_dir, provider=None, model=None):
                 })
                 continue
 
-            run_id = record.get("run_id") or directory.name
+            run_id = normalize_run_id(
+                record.get("run_id"),
+                directory.name,
+            )
             agent = record.get("agent_result") or {}
 
             if not isinstance(agent, dict):
@@ -338,17 +397,20 @@ def discover_archive(runs_dir, provider=None, model=None):
 
         filtered[run_id] = record
 
-    if provider:
+    if provider or model:
+        matching_experiment_directories = {
+            record.get("_experiment_directory")
+            for record in filtered.values()
+            if record.get("_experiment_directory") is not None
+        }
+
         experiments = [
             item for item in experiments
-            if item["provider"] == provider
+            if item["_directory_name"] in matching_experiment_directories
         ]
 
-    if model:
-        experiments = [
-            item for item in experiments
-            if item["model"] == model
-        ]
+    for item in experiments:
+        item.pop("_directory_name", None)
 
     return {
         "runs": filtered,
@@ -416,10 +478,17 @@ def calculate_summary(runs):
                 agent_success and evaluation_passed_value
             )
 
-    durations = [
-        (record.get("agent_result") or {}).get("duration_seconds")
-        for record in records
-    ]
+    durations = []
+
+    for record in records:
+        agent_result = record.get("agent_result")
+
+        if not isinstance(agent_result, dict):
+            continue
+
+        durations.append(
+            agent_result.get("duration_seconds")
+        )
 
     durations = [
         value for value in durations
