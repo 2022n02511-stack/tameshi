@@ -53,6 +53,7 @@ from skilltest.orchestration.terminal_ui import display_agents_startup
 
 
 
+
 def initialize_agents_config(output_path="agents.json", force=False):
     output_path = Path(output_path).expanduser()
 
@@ -426,7 +427,7 @@ def format_report_timestamp(value):
         return str(value)
 
 
-def _main():
+def _main(debug=False):
     parser = build_parser()
     args = parser.parse_args()
 
@@ -437,6 +438,8 @@ def _main():
                 force=args.force,
             )
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
         display_agents_startup(version="0.1.2")    
@@ -510,6 +513,8 @@ def _main():
                     display_orchestration_report(report_data)
 
             except Exception as error:
+                if debug:
+                    raise
                 parser.error(format_cli_error(error))
 
             return 0
@@ -536,6 +541,8 @@ def _main():
                     output_path=args.output,
                 )
             except Exception as error:
+                if debug:
+                    raise
                 parser.error(format_cli_error(error))
 
             print(f"Report exported: {output}")
@@ -580,6 +587,8 @@ def _main():
             return 0
 
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
     if args.mode == "compare":
@@ -628,6 +637,8 @@ def _main():
             return 130
 
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
         failed = sum(
@@ -685,6 +696,8 @@ def _main():
         try:
             task = resolve_task(args.task)
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
         try:
@@ -726,6 +739,8 @@ def _main():
                 )
 
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
         mode = "different_tasks"
@@ -777,12 +792,11 @@ def _main():
     return 1 if failed or result.report_error else 0
 
 def main():
-    import sys
 
     debug = "--debug" in sys.argv[1:]
 
     try:
-        return _main()
+        return _main(debug=debug)
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130
