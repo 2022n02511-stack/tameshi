@@ -780,3 +780,26 @@ def test_reports_export_bulk_rejects_report_id(monkeypatch, report_type):
         cli.main()
 
     assert exc.value.code == 2
+
+def test_reports_list_shows_only_benchmark_reports(monkeypatch, capsys):
+    reports = [
+        {"id": "run-1", "type": "benchmark_run", "status": "completed"},
+        {"id": "exp-1", "type": "benchmark_experiment", "status": "completed"},
+        {"id": "analysis-1", "type": "analysis", "status": "completed"},
+        {"id": "orch-1", "type": "orchestration", "status": "completed"},
+    ]
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "list", "--runs-dir", "/tmp/runs"],
+    )
+
+    cli.main()
+
+    output = capsys.readouterr().out
+    assert "run-1" in output
+    assert "exp-1" in output
+    assert "analysis-1" not in output
+    assert "orch-1" not in output
+    assert "2 report(s) found." in output

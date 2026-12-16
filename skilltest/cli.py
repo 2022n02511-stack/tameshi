@@ -61,7 +61,7 @@ def get_version():
     try:
         return version("tameshi")
     except PackageNotFoundError:
-        return "0.1.0"
+        return "0.1.2"
 
 
 def _main():
@@ -217,12 +217,7 @@ def _main():
     reports_list_parser.add_argument(
         "--type",
         dest="report_type",
-        choices=[
-            "benchmark_run",
-            "benchmark_experiment",
-            "analysis",
-            "orchestration",
-        ],
+        choices=["benchmark_run", "benchmark_experiment"],
         help="Only show reports of this type",
     )
 
@@ -296,11 +291,10 @@ def _main():
         if args.reports_command == "list":
             reports = discover_reports(args.runs_dir)
 
-            if args.report_type:
-                reports = [
-                    report for report in reports
-                    if report["type"] == args.report_type
-                ]
+            reports = [
+                report for report in reports
+                if report["type"] in {"benchmark_run", "benchmark_experiment"}
+            ]
 
             console = Console()
 
@@ -319,8 +313,6 @@ def _main():
             type_colors = {
                 "benchmark_run": "cyan",
                 "benchmark_experiment": "blue",
-                "analysis": "magenta",
-                "orchestration": "bright_cyan",
             }
 
             status_colors = {
