@@ -312,6 +312,30 @@ def test_build_text_report_includes_archive_details():
     assert "run-1" in report
     assert "prompt: missing" in report
 
+def test_build_text_report_handles_malformed_data():
+    report = exporter.build_text_report({
+        "generated_at": "test",
+        "summary": [],
+        "experiments": [
+            None,
+            {"summary": []},
+        ],
+        "runs": [
+            None,
+            {
+                "record": [],
+                "artifacts": {
+                    "prompt": None,
+                    "response": "invalid",
+                },
+            },
+        ],
+        "issues": {},
+    })
+
+    assert "Experiments: 2" in report
+    assert "Runs: 2" in report
+    assert "Unknown" in report
 
 def test_export_txt_report_writes_file(tmp_path, monkeypatch):
     monkeypatch.setattr(
@@ -463,6 +487,37 @@ def test_export_csv_report_handles_missing_values(tmp_path, monkeypatch):
     assert rows[0]["total_tokens"] == ""
     assert rows[0]["duration_seconds"] == ""
 
+def test_export_csv_report_handles_malformed_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **kwargs: {
+            "runs": [
+                None,
+                {"record": []},
+                {
+                    "record": {
+                        "run_id": "run-3",
+                        "agent_result": "invalid",
+                    },
+                },
+            ],
+        },
+    )
+
+    output = exporter.export_csv_report(tmp_path)
+
+    import csv
+
+    with output.open(newline="", encoding="utf-8") as csv_file:
+        rows = list(csv.DictReader(csv_file))
+
+    assert len(rows) == 3
+    assert rows[0]["run_id"] == ""
+    assert rows[1]["run_id"] == ""
+    assert rows[2]["run_id"] == "run-3"
+    assert rows[2]["duration_seconds"] == ""
+
 def test_build_run_report_export(tmp_path, monkeypatch):
     record = {
         "run_id": "run-1",
@@ -563,6 +618,49 @@ def test_build_experiment_report_export_rejects_unknown_id(
     with pytest.raises(ValueError, match="Benchmark experiment not found"):
         exporter.build_experiment_report_export(tmp_path, "missing")
 
+def test_build_archive_export_includes_experiment_artifacts(
+    tmp_path,
+    monkeypatch,
+):
+    experiment = {
+        "id": "exp-1",
+        "task": "hello_world",
+        "run_count": 1,
+        "status": "completed",
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda **kwargs: {
+            "runs": {},
+            "experiments": [experiment],
+            "inventory": {},
+            "issues": {},
+        },
+    )
+    monkeypatch.setattr(
+        exporter,
+        "calculate_summary",
+        lambda runs: {"total_runs": len(runs)},
+    )
+    monkeypatch.setattr(
+        exporter,
+        "load_experiment_artifacts",
+        lambda root, experiment_id: {
+            "experiment": {"status": "available", "data": {"id": experiment_id}},
+            "manifest": {"status": "missing", "data": None},
+        },
+    )
+
+    result = exporter.build_archive_export(tmp_path)
+
+    assert len(result["experiments"]) == 1
+    assert result["experiments"][0]["summary"] == experiment
+    assert result["experiments"][0]["artifacts"]["experiment"]["data"] == {
+        "id": "exp-1"
+    }
+    assert result["experiments"][0]["artifacts"]["manifest"]["status"] == "missing"
 
 def test_export_individual_json_report_writes_file(tmp_path, monkeypatch):
     monkeypatch.setattr(
@@ -1876,3 +1974,164 @@ def test_load_experiment_artifacts_rejects_external_metadata_symlinks(
 
     assert artifacts["experiment"]["status"] != "available"
     assert artifacts["manifest"]["status"] != "available"
+
+def test_individual_csv_handles_malformed_agent_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_run_report_export",
+        lambda *args: {
+            "run": {
+                "record": {
+                    "run_id": "run-1",
+                    "agent_result": "invalid",
+                }
+            }
+        },
+    )
+
+    output = exporter.export_individual_csv_report(
+        tmp_path, "run-1", "benchmark_run"
+    )
+
+    assert output.is_file()
+
+
+def test_individual_text_handles_malformed_agent_result():
+    report = {
+        "report_type": "benchmark_run",
+        "run": {
+            "record": {
+                "run_id": "run-1",
+                "agent_result": ["invalid"],
+            },
+            "artifacts": {},
+        },
+    }
+
+    text = exporter.build_individual_text_report(report)
+
+    assert "run-1" in text
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {
+            "report_type": "benchmark_experiment",
+            "summary": ["invalid"],
+            "runs": [],
+        },
+        {
+            "report_type": "benchmark_run",
+            "run": {
+                "record": {},
+                "artifacts": ["invalid"],
+            },
+        },
+        {
+            "report_type": "benchmark_run",
+            "run": {
+                "record": {},
+                "artifacts": {
+                    "agent_response": "invalid",
+                },
+            },
+        },
+    ],
+)
+def test_individual_text_handles_malformed_nested_data(report):
+    text = exporter.build_individual_text_report(report)
+    assert "TAMESHI BENCHMARK REPORT" in text
+
+def test_individual_html_ignores_non_boolean_evaluation_results(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "report_type": "benchmark_run",
+        "run": {
+            "record": {
+                "run_id": "run-1",
+                "agent_success": True,
+                "evaluation_passed": "false",
+                "end_to_end_success": None,
+            },
+            "artifacts": {},
+        },
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_run_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_html_report(
+        tmp_path,
+        "run-1",
+        "benchmark_run",
+    )
+
+    content = output.read_text(encoding="utf-8")
+
+    assert 'evalPassed: typeof r.evaluation_passed === "boolean"' in content
+    assert '"evaluation_passed": "false"' in content
+
+def test_archive_html_ignores_non_boolean_evaluation_results(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "generated_at": "test",
+        "summary": {},
+        "experiments": [],
+        "inventory": {},
+        "issues": {},
+        "runs": [{
+            "record": {
+                "run_id": "run-1",
+                "agent_success": True,
+                "evaluation_passed": "false",
+                "end_to_end_success": None,
+            },
+            "artifacts": {},
+        }],
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **_: data,
+    )
+
+    output = exporter.export_html_report(tmp_path)
+    content = output.read_text(encoding="utf-8")
+
+    assert 'evalPassed: r.evaluation_passed ?? null' not in content
+    assert 'typeof r.evaluation_passed === "boolean"' in content
+
+def test_archive_html_handles_malformed_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **_: {
+            "generated_at": "test",
+            "summary": {},
+            "experiments": [],
+            "runs": "invalid",
+            "inventory": {},
+            "issues": {},
+            "experiments": [{
+                        "summary": "invalid",
+                        "artifacts": "invalid",
+                    }],
+        },
+    )
+
+    output = exporter.export_html_report(tmp_path)
+
+    content = output.read_text(encoding="utf-8")
+    assert "Array.isArray(data.runs)" in content
+    assert "Array.isArray(data.experiments)" in content
+    assert "const s = obj(item.summary);" in content
+    assert "const arts = obj(item.artifacts);" in content
+    assert "obj(arts[k]).status" in content

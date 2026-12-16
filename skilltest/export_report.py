@@ -387,7 +387,9 @@ def export_individual_csv_report(
 
         for item in runs:
             record = item.get("record") or {}
-            agent_result = record.get("agent_result") or {}
+            agent_result = record.get("agent_result")
+            if not isinstance(agent_result, dict):
+                agent_result = {}
 
             writer.writerow({
                 "run_id": record.get("run_id"),
@@ -424,7 +426,9 @@ def build_individual_text_report(data):
     if data.get("report_type") == "benchmark_run":
         runs = [data.get("run", {})]
     else:
-        summary = data.get("summary") or {}
+        summary = data.get("summary")
+        if not isinstance(summary, dict):
+            summary = {}
         lines.extend([
             "EXPERIMENT SUMMARY",
             "-" * 60,
@@ -439,8 +443,12 @@ def build_individual_text_report(data):
 
     for index, item in enumerate(runs, start=1):
         record = item.get("record") or {}
-        artifacts = item.get("artifacts") or {}
-        agent_result = record.get("agent_result") or {}
+        artifacts = item.get("artifacts")
+        if not isinstance(artifacts, dict):
+            artifacts = {}
+        agent_result = record.get("agent_result")
+        if not isinstance(agent_result, dict):
+            agent_result = {}
 
         lines.extend([
             f"RUN {index}",
@@ -478,7 +486,9 @@ def build_individual_text_report(data):
                     f"{name}: {artifact.get('status', 'unknown')}"
                 )
 
-        response = artifacts.get("agent_response") or {}
+        response = artifacts.get("agent_response")
+        if not isinstance(response, dict):
+            response = {}
         if response.get("content"):
             lines.extend([
                 "",
@@ -803,8 +813,12 @@ const runs = items.map((item, i) => {
   item = obj(item);
   const r = obj(item.record), a = obj(r.agent_result), arts = obj(item.artifacts);
   const e2e = typeof r.end_to_end_success === "boolean"
-    ? r.end_to_end_success
-    : r.agent_success === true && r.evaluation_passed === true;
+  ? r.end_to_end_success
+  : r.end_to_end_success == null
+    && typeof r.agent_success === "boolean"
+    && typeof r.evaluation_passed === "boolean"
+    ? r.agent_success && r.evaluation_passed
+    : false;
   const o = {
     i, item, r, a, arts, e2e,
     id: String(r.run_id ?? "unknown"),
@@ -813,7 +827,9 @@ const runs = items.map((item, i) => {
     model: r.model ?? "",
     condition: r.condition ?? "",
     exec: r.agent_success === true,
-    evalPassed: r.evaluation_passed ?? null,
+    evalPassed: typeof r.evaluation_passed === "boolean"
+    ? r.evaluation_passed
+    : null,
     tokens: num(r._total_tokens ?? a.total_tokens),
     input: num(r._input_tokens ?? a.input_tokens),
     output: num(r._output_tokens ?? a.output_tokens),
@@ -1701,12 +1717,15 @@ const rateCls = (a, b) => (!b ? "" : a / b >= 0.8 ? "good" : a / b >= 0.5 ? "war
 
 /* ---------- normalise ---------- */
 const CONDS = ["baseline", "skill", "control"];
-const runs = (data.runs || []).map((item, i) => {
-  const r = item.record || {};
-  const a = r.agent_result && typeof r.agent_result === "object" ? r.agent_result : {};
+const runs = (Array.isArray(data.runs) ? data.runs : []).map((item, i) => {
+  const r = obj(item.record), a = obj(r.agent_result);
   const e2e = typeof r.end_to_end_success === "boolean"
-    ? r.end_to_end_success
-    : r.agent_success === true && r.evaluation_passed === true;
+  ? r.end_to_end_success
+  : r.end_to_end_success == null
+    && typeof r.agent_success === "boolean"
+    && typeof r.evaluation_passed === "boolean"
+    ? r.agent_success && r.evaluation_passed
+    : false;
   const o = {
     i, item, r, a, e2e,
     id: String(r.run_id ?? "unknown"),
@@ -1715,7 +1734,9 @@ const runs = (data.runs || []).map((item, i) => {
     model: r.model ?? "",
     condition: r.condition ?? "",
     exec: r.agent_success === true,
-    evalPassed: r.evaluation_passed ?? null,
+    evalPassed: typeof r.evaluation_passed === "boolean"
+    ? r.evaluation_passed
+    : null,
     tokens: num(r._total_tokens ?? a.total_tokens),
     input: num(r._input_tokens ?? a.input_tokens),
     output: num(r._output_tokens ?? a.output_tokens),
@@ -1729,7 +1750,7 @@ const runs = (data.runs || []).map((item, i) => {
     .join(" ").toLowerCase();
   return o;
 });
-const experiments = data.experiments || [];
+const experiments = Array.isArray(data.experiments) ? data.experiments : [];
 
 function agg(list) {
   const o = {
@@ -1944,18 +1965,20 @@ function renderExperiments() {
   grid.replaceChildren();
 
   const list = experiments.filter(item => {
-    const s = item.summary || {};
+    item = obj(item);
+    const s = obj(item.summary);
     return !q || [s.id, s.task, s.provider, s.model, s.status].join(" ").toLowerCase().includes(q);
   });
   $("#exp-count").textContent = `${list.length} of ${experiments.length} experiments`;
   if (!list.length) { grid.append(empty("No experiments match.")); return; }
 
   list.forEach((item, idx) => {
-    const s = item.summary || {};
+    item = obj(item);
+    const s = obj(item.summary);
     const linked = runs.filter(r => r.experiment && r.experiment === s.id);
     const a = agg(linked);
-    const arts = item.artifacts || {};
-    const ok = k => (arts[k] || {}).status === "available";
+    const arts = obj(item.artifacts);
+    const ok = k => obj(arts[k]).status === "available";
 
     grid.append(h("div", { class: "exp" },
       h("div", { class: "no", text: "E" + String(idx + 1).padStart(2, "0") }),
@@ -2242,7 +2265,25 @@ def export_html_report(
 
 def build_text_report(data):
     """Build a concise plain-text archive snapshot."""
-    summary = data.get("summary") or {}
+    if not isinstance(data, dict):
+        data = {}
+
+    summary = data.get("summary")
+    if not isinstance(summary, dict):
+        summary = {}
+
+    experiments = data.get("experiments")
+    if not isinstance(experiments, list):
+        experiments = []
+
+    runs = data.get("runs")
+    if not isinstance(runs, list):
+        runs = []
+
+    issues = data.get("issues")
+    if not isinstance(issues, dict):
+        issues = {}
+
     lines = [
         "SKILLTEST ARCHIVE REPORT",
         "=" * 60,
@@ -2257,15 +2298,21 @@ def build_text_report(data):
 
     lines.extend([
         "",
-        f"Experiments: {len(data.get('experiments', []))}",
-        f"Runs: {len(data.get('runs', []))}",
+        f"Experiments: {len(experiments)}",
+        f"Runs: {len(runs)}",
         "",
         "EXPERIMENTS",
         "-" * 60,
     ])
 
-    for item in data.get("experiments", []):
-        experiment = item.get("summary") or {}
+    for item in experiments:
+        if not isinstance(item, dict):
+            item = {}
+
+        experiment = item.get("summary")
+        if not isinstance(experiment, dict):
+            experiment = {}
+
         lines.append(
             f"{experiment.get('id', 'Unknown')} | "
             f"Task: {experiment.get('task', 'Unknown')} | "
@@ -2281,9 +2328,17 @@ def build_text_report(data):
         "-" * 60,
     ])
 
-    for item in data.get("runs", []):
-        record = item.get("record") or {}
-        artifacts = item.get("artifacts") or {}
+    for item in runs:
+        if not isinstance(item, dict):
+            item = {}
+
+        record = item.get("record")
+        if not isinstance(record, dict):
+            record = {}
+
+        artifacts = item.get("artifacts")
+        if not isinstance(artifacts, dict):
+            artifacts = {}
 
         lines.append(
             f"{record.get('run_id', 'Unknown')} | "
@@ -2293,17 +2348,21 @@ def build_text_report(data):
             f"Success: {record.get('end_to_end_success', 'Unknown')}"
         )
 
-        statuses = ", ".join(
-            f"{name}: {artifact.get('status', 'unknown')}"
-            for name, artifact in artifacts.items()
-        )
-        lines.append(f"  Artifacts: {statuses}")
+        statuses = []
+        for name, artifact in artifacts.items():
+            if not isinstance(artifact, dict):
+                artifact = {}
+            statuses.append(
+                f"{name}: {artifact.get('status', 'unknown')}"
+            )
+
+        lines.append(f"  Artifacts: {', '.join(statuses)}")
 
     lines.extend([
         "",
         "ARCHIVE ISSUES",
         "-" * 60,
-        json.dumps(data.get("issues", {}), indent=2, ensure_ascii=False),
+        json.dumps(issues, indent=2, ensure_ascii=False),
         "",
     ])
 
@@ -2364,6 +2423,13 @@ def export_csv_report(
         model=model,
     )
 
+    if not isinstance(data, dict):
+        data = {}
+
+    runs = data.get("runs")
+    if not isinstance(runs, list):
+        runs = []
+
     fieldnames = [
         "run_id",
         "task_id",
@@ -2393,9 +2459,17 @@ def export_csv_report(
         )
         writer.writeheader()
 
-        for item in data.get("runs", []):
-            record = item.get("record") or {}
-            agent_result = record.get("agent_result") or {}
+        for item in runs:
+            if not isinstance(item, dict):
+                item = {}
+
+            record = item.get("record")
+            if not isinstance(record, dict):
+                record = {}
+
+            agent_result = record.get("agent_result")
+            if not isinstance(agent_result, dict):
+                agent_result = {}
 
             writer.writerow({
                 "run_id": record.get("run_id"),
