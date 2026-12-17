@@ -50,6 +50,8 @@ from skilltest.cli_errors import (
     handle_cli_exception,
 )
 from skilltest.orchestration.terminal_ui import display_agents_startup
+from rich.console import Console
+
 
 
 
@@ -444,12 +446,17 @@ def _main(debug=False):
 
         display_agents_startup(version="0.1.2")    
 
-        print(f"Created agent configuration: {output_path}")
-        print("Edit the provider, model, task, and files before running it.")
+        console = Console()
+
+        console.print(f"[yellow]Created agent configuration: {output_path}[/]")
+        console.print("[red]Edit the provider, model, task, and files before running the agents.[/]")
         return 0
 
 
     if args.mode == "reports":
+        console = Console()
+        print("TERMINAL:", console.is_terminal, "COLOR:", console.color_system)
+        print("REPORTS BRANCH HIT")
         runs_dir = (
             Path(args.runs_dir).expanduser()
             if args.runs_dir
@@ -470,24 +477,43 @@ def _main(debug=False):
             )
 
             if not reports:
-                print("No agent reports found.")
+                console.print("[yellow]No agent reports found.[/]")
                 return 0
 
-            print(
-                f"{'TYPE':<18} {'STATUS':<12} "
-                f"{'ID':<34} DATE"
+            console.print(
+                f"[bold bright_white]{'TYPE':<18} {'STATUS':<12} "
+                f"{'ID':<34} DATE[/]"
             )
-            print("-" * 95)
+            console.print("[dim]" + "-" * 95 + "[/]")
+
+            type_colors = {
+                "analysis": "cyan",
+                "orchestration": "blue",
+            }
+
+            status_colors = {
+                "completed": "green",
+                "failed": "red",
+                "running": "yellow",
+                "queued": "dim",
+            }
 
             for report in reports:
-                print(
-                    f"{report['type']:<18} "
-                    f"{str(report.get('status') or '-'):<12} "
-                    f"{str(report.get('id') or '-'):<34} "
-                    f"{format_report_timestamp(report.get('timestamp'))}"
+                report_type = str(report.get("type") or "-")
+                status = str(report.get("status") or "-")
+
+                console.print(
+                    f"[{type_colors.get(report_type, 'white')}]"
+                    f"{report_type:<18}[/] "
+                    f"[{status_colors.get(status, 'white')}]"
+                    f"{status:<12}[/] "
+                    f"[bold]{str(report.get('id') or '-'):<34}[/] "
+                    f"[dim]{format_report_timestamp(report.get('timestamp'))}[/]"
                 )
 
-            print(f"\n{len(reports)} report(s) found.")
+            console.print(
+                f"\n[bold green]{len(reports)}[/] report(s) found."
+            )
             return 0
 
         try:

@@ -2,17 +2,31 @@
   "version": 1,
   "project_root": ".",
   "execution": {
-    "parallel": 3,
-    "provider_limits": {}
+    "parallel": 2,
+    "provider_limits": {
+      "groq": 2
+    }
   },
   "shared_files": [],
   "agents": [
     {
-      "id": "code-reviewer",
+      "id": "project-summarizer",
       "provider": "groq",
-      "model": "YOUR_MODEL_ID",
+      "model": "openai/gpt-oss-20b",
+      "role": "analyst",
+      "task": "Read the project README and summarize the project's purpose in 5 concise bullet points.",
+      "permissions": "read_only",
+      "workspace": {
+        "mode": "isolated"
+      },
+      "files": ["."]
+    },
+    {
+      "id": "structure-reviewer",
+      "provider": "groq",
+      "model": "openai/gpt-oss-20b",
       "role": "reviewer",
-      "task": "Review the project files for bugs, correctness issues, and potential improvements. Report findings with file paths and explanations.",
+      "task": "Inspect the project structure and identify its 3 most important directories or files. Briefly explain their purpose.",
       "permissions": "read_only",
       "workspace": {
         "mode": "isolated"

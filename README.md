@@ -228,6 +228,70 @@ Exports can also be filtered:
 tameshi --archive --provider groq --export html
 ```
 
+### List benchmark reports
+
+List available benchmark runs and experiments:
+
+```bash
+tameshi reports list
+```
+
+Filter by report type:
+
+```bash
+tameshi reports list --type benchmark_run
+tameshi reports list --type benchmark_experiment
+```
+
+### Show a benchmark report
+
+Show a run or experiment report:
+
+```bash
+tameshi reports show RUN_ID
+tameshi reports show EXPERIMENT_ID --type benchmark_experiment
+```
+
+Use `--full` to include full artifact details:
+
+```bash
+tameshi reports show RUN_ID --full
+```
+
+### Export individual reports
+
+Export a benchmark run or experiment in JSON, HTML, plain text, or CSV:
+
+```bash
+tameshi reports export RUN_ID --type benchmark_run --format json
+tameshi reports export EXPERIMENT_ID --type benchmark_experiment --format html
+```
+
+Specify an output path with `--output`:
+
+```bash
+tameshi reports export RUN_ID --type benchmark_run --format csv --output run.csv
+```
+
+### Export archive and comparison reports
+
+Export all benchmark archive data:
+
+```bash
+tameshi reports export --type archive --format json
+tameshi reports export --type archive --format html
+tameshi reports export --type archive --format txt
+tameshi reports export --type archive --format csv
+```
+
+Export comparison results as CSV:
+
+```bash
+tameshi reports export --type comparison --format csv
+```
+
+Use `--runs-dir` to select a non-default archive directory.
+
 ### View historical usage
 
 ```bash

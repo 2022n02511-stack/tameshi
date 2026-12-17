@@ -151,3 +151,30 @@ def test_build_improvement_comparison_handles_missing_baseline():
     assert result[0]["success_change"] is None
     assert result[0]["duration_improvement"] is None
     assert result[0]["token_reduction"] is None
+
+def test_build_comparison_handles_malformed_agent_result(
+    tmp_path, monkeypatch
+):
+    runs = {
+        "run-1": {
+            "provider": "groq",
+            "model": "test-model",
+            "condition": "baseline",
+            "end_to_end_success": True,
+            "agent_result": ["invalid"],
+            "_total_tokens": 100,
+        }
+    }
+
+    monkeypatch.setattr(
+        "skilltest.comparison_report.discover_archive",
+        lambda **kwargs: {"runs": runs},
+    )
+
+    result = build_comparison(tmp_path)
+
+    assert result[0]["runs"] == 1
+    assert result[0]["successful"] == 1
+    assert result[0]["success_rate"] == 1.0
+    assert result[0]["average_duration"] is None
+    assert result[0]["average_tokens"] == 100
