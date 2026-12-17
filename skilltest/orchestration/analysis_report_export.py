@@ -22,6 +22,45 @@ def load_analysis_report(report_path):
 
     return report
 
+def _load_agent_details(report):
+    enriched_report = dict(report)
+    enriched_agents = []
+
+    for agent in report.get("agents", []):
+        enriched_agent = dict(agent)
+
+        enriched_agent["response"] = None
+        enriched_agent["tool_calls"] = []
+
+        result_file = agent.get("result_file")
+
+        if result_file:
+            try:
+                with Path(result_file).expanduser().open(
+                    "r", encoding="utf-8"
+                ) as file:
+                    result = json.load(file)
+
+                if isinstance(result, dict):
+                    enriched_agent["response"] = result.get("response")
+                    tool_calls = result.get("tool_calls", [])
+                    enriched_agent["tool_calls"] = (
+                        tool_calls if isinstance(tool_calls, list) else []
+                    )
+
+            except (
+                OSError,
+                json.JSONDecodeError,
+                UnicodeDecodeError,
+                TypeError,
+                ValueError,
+            ):
+                pass
+
+        enriched_agents.append(enriched_agent)
+
+    enriched_report["agents"] = enriched_agents
+    return enriched_report
 
 def _output_path(report_path, output_format, output_path=None):
     if output_path is not None:
@@ -36,7 +75,7 @@ def _output_path(report_path, output_format, output_path=None):
 
 
 def export_analysis_json(report_path, output_path=None):
-    report = load_analysis_report(report_path)
+    report = _load_agent_details(load_analysis_report(report_path))
     output = _output_path(report_path, "json", output_path)
 
     with output.open("w", encoding="utf-8") as file:
@@ -62,7 +101,7 @@ def build_analysis_text_report(report):
         f"Total agents: {report.get('total_agents', len(agents))}",
         f"Completed: {report.get('completed', 0)}",
         f"Failed: {report.get('failed', 0)}",
-        f"Success rate: {report.get('success_rate', 0):.1f}%",
+        f"Execution success rate: {report.get('success_rate', 0):.1f}%",
         (
             "Total duration: "
             f"{report.get('total_duration_seconds', 0):.2f}s"
@@ -98,12 +137,28 @@ def build_analysis_text_report(report):
 
         if agent.get("error"):
             lines.append(f"Error: {agent['error']}")
+        if agent.get("response"):
+            lines.extend([
+                "Response:",
+                agent["response"],
+            ])
+
+        tool_calls = agent.get("tool_calls", [])
+        if tool_calls:
+            lines.append(f"Tool calls ({len(tool_calls)}):")
+
+            for index, tool_call in enumerate(tool_calls, start=1):
+                lines.extend([
+                    f"  {index}. {tool_call.get('name', 'Unknown tool')}",
+                    "     Details: "
+                    + json.dumps(tool_call, ensure_ascii=False),
+                ])    
 
     return "\n".join(lines) + "\n"
 
 
 def export_analysis_txt(report_path, output_path=None):
-    report = load_analysis_report(report_path)
+    report = _load_agent_details(load_analysis_report(report_path))
     output = _output_path(report_path, "txt", output_path)
 
     output.write_text(
@@ -115,7 +170,7 @@ def export_analysis_txt(report_path, output_path=None):
 
 
 def export_analysis_csv(report_path, output_path=None):
-    report = load_analysis_report(report_path)
+    report = _load_agent_details(load_analysis_report(report_path))
     output = _output_path(report_path, "csv", output_path)
 
     fieldnames = [
@@ -140,6 +195,8 @@ def export_analysis_csv(report_path, output_path=None):
         "total_tokens",
         "error",
         "result_file",
+        "response",
+        "tool_calls",
     ]
 
     agents = report.get("agents", [])
@@ -173,13 +230,18 @@ def export_analysis_csv(report_path, output_path=None):
                 "total_tokens": agent.get("total_tokens"),
                 "error": agent.get("error"),
                 "result_file": agent.get("result_file"),
+                "response": agent.get("response"),
+                "tool_calls": json.dumps(
+                    agent.get("tool_calls", []),
+                    ensure_ascii=False,
+                ),
             })
 
     return output
 
 
 def export_analysis_html(report_path, output_path=None):
-    report = load_analysis_report(report_path)
+    report = _load_agent_details(load_analysis_report(report_path))
     output = _output_path(report_path, "html", output_path)
 
     payload = json.dumps(report, ensure_ascii=False, default=str)
@@ -443,8 +505,14 @@ const agents = (Array.isArray(data.agents) ? data.agents : []).map((a, i) => {
     duration: num(a.duration_seconds),
     input: num(a.input_tokens), output: num(a.output_tokens), total: num(a.total_tokens),
     error: a.error ? String(a.error) : ""
+    response: a.response == null ? "" : String(a.response),
+    tool_calls: Array.isArray(a.tool_calls) ? a.tool_calls : [],
   };
-  o.search = [o.id, o.provider, o.model, o.file, o.status, o.failure_category, o.error].join(" ").toLowerCase();
+  o.search = [
+    o.id, o.provider, o.model, o.file, o.status,
+    o.failure_category, o.error, o.response,
+    ...o.tool_calls.map(call => call.name ?? "")
+  ].join(" ").toLowerCase();
   return o;
 });
 
@@ -531,7 +599,7 @@ function copyButton(getText) {
   const items = [
     ["Status", runStatus.toUpperCase(), "run state", runCls(runStatus)],
     ["Agents", fmtInt(total), `${completed} completed`, ""],
-    ["Success rate", total ? successPct.toFixed(1) + "%" : NA, `${completed} of ${total}`, rateCls(ratio)],
+    ["Execution success rate", total ? successPct.toFixed(1) + "%" : NA, `${completed} of ${total}`, rateCls(ratio)],
     ["Failed", fmtInt(failed), other ? `${other} other` : "agents", failed ? "bad" : ""],
     ["Duration", fmtDur(duration), "total", ""],
     ["Tokens", fmtTok(totTok), `${fmtTok(inTok)} in \u00b7 ${fmtTok(outTok)} out`, ""]
@@ -612,6 +680,24 @@ function buildDetail(r) {
       ? h("div", null, h("div", { class: "panel-head" }, h("span"), copyButton(() => r.error)),
           h("pre", { class: "code err", text: r.error }))
       : empty("No error recorded for this agent."),
+    Response: () => r.response
+      ? h("div", null,
+          h("div", { class: "panel-head" },
+            h("span"),
+            copyButton(() => r.response)),
+          h("pre", { class: "code", text: r.response }))
+      : empty("No response recorded for this agent."),
+
+    "Tool calls": () => {
+      const text = JSON.stringify(r.tool_calls, null, 2);
+      return r.tool_calls.length
+        ? h("div", null,
+            h("div", { class: "panel-head" },
+              h("span"),
+              copyButton(() => text)),
+            h("pre", { class: "code", text }))
+        : empty("No tool calls recorded for this agent.");
+    },  
     "Result file": () => r.file
       ? h("div", null, h("div", { class: "panel-head" }, h("span"), copyButton(() => r.file)),
           h("pre", { class: "code", text: r.file }))

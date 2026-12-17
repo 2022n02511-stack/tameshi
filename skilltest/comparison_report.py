@@ -41,8 +41,9 @@ def build_comparison(runs_dir, provider=None, model=None):
         evaluated = [value for value in outcomes if isinstance(value, bool)]
 
         durations = [
-            (record.get("agent_result") or {}).get("duration_seconds")
+            record["agent_result"].get("duration_seconds")
             for record in records
+            if isinstance(record.get("agent_result"), dict)
         ]
         durations = [
             value for value in durations

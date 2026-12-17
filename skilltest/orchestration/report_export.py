@@ -65,7 +65,7 @@ def build_orchestration_text_report(report):
         f"Completed: {summary.get('completed', 0)}",
         f"Failed: {summary.get('failed', 0)}",
         f"Other: {summary.get('other', 0)}",
-        f"Success rate: {summary.get('success_rate', 0):.1f}%",
+        f"Execution success rate: {summary.get('success_rate', 0):.1f}%",
         (
             "Total duration: "
             f"{summary.get('total_duration_seconds', 0):.2f}s"
@@ -558,7 +558,7 @@ function copyButton(getText) {
   const ratio = total ? successPct / 100 : null;
   const items = [
     ["Agents", fmtInt(total), mode, ""],
-    ["Success rate", total ? successPct.toFixed(1) + "%" : NA, `${completed} of ${total} completed`, rateCls(ratio)],
+    ["Execution success rate", total ? successPct.toFixed(1) + "%" : NA, `${completed} of ${total} completed`, rateCls(ratio)],
     ["Completed", fmtInt(completed), "agents", ""],
     ["Failed", fmtInt(failed), other ? `${other} other` : "agents", failed ? "bad" : ""],
     ["Duration", fmtDur(duration), "total", ""],

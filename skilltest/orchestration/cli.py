@@ -38,7 +38,11 @@ from skilltest.orchestration.analysis_report_export import (
 from skilltest.orchestration.analysis_report_dashboard import (
     display_analysis_report,
 )
-from skilltest.report_manager import discover_reports
+from skilltest.report_manager import (
+    discover_reports,
+    filter_reports,
+    resolve_report,
+)
 from skilltest.cli_errors import handle_cli_exception
 import sys
 from skilltest.cli_errors import (
@@ -46,6 +50,9 @@ from skilltest.cli_errors import (
     handle_cli_exception,
 )
 from skilltest.orchestration.terminal_ui import display_agents_startup
+from rich.console import Console
+
+
 
 
 
@@ -422,7 +429,7 @@ def format_report_timestamp(value):
         return str(value)
 
 
-def _main():
+def _main(debug=False):
     parser = build_parser()
     args = parser.parse_args()
 
@@ -433,84 +440,90 @@ def _main():
                 force=args.force,
             )
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
-        display_agents_startup(version="0.1.0")    
+        display_agents_startup(version="0.1.2")    
 
-        print(f"Created agent configuration: {output_path}")
-        print("Edit the provider, model, task, and files before running it.")
+        console = Console()
+
+        console.print(f"[yellow]Created agent configuration: {output_path}[/]")
+        console.print("[red]Edit the provider, model, task, and files before running the agents.[/]")
         return 0
 
 
     if args.mode == "reports":
+        console = Console()
+        print("TERMINAL:", console.is_terminal, "COLOR:", console.color_system)
+        print("REPORTS BRANCH HIT")
         runs_dir = (
             Path(args.runs_dir).expanduser()
             if args.runs_dir
             else get_default_runs_dir()
         )
 
+        reports = filter_reports(discover_reports(runs_dir))
         reports = [
             report
-            for report in discover_reports(runs_dir)
+            for report in reports
             if report.get("type") in {"analysis", "orchestration"}
         ]
 
         if args.reports_command == "list":
-            if args.report_type:
-                reports = [
-                    report for report in reports
-                    if report["type"] == args.report_type
-                ]
+            reports = filter_reports(
+                reports,
+                report_type=args.report_type,
+            )
 
             if not reports:
-                print("No agent reports found.")
+                console.print("[yellow]No agent reports found.[/]")
                 return 0
 
-            print(
-                f"{'TYPE':<18} {'STATUS':<12} "
-                f"{'ID':<34} DATE"
+            console.print(
+                f"[bold bright_white]{'TYPE':<18} {'STATUS':<12} "
+                f"{'ID':<34} DATE[/]"
             )
-            print("-" * 95)
+            console.print("[dim]" + "-" * 95 + "[/]")
+
+            type_colors = {
+                "analysis": "cyan",
+                "orchestration": "blue",
+            }
+
+            status_colors = {
+                "completed": "green",
+                "failed": "red",
+                "running": "yellow",
+                "queued": "dim",
+            }
 
             for report in reports:
-                print(
-                    f"{report['type']:<18} "
-                    f"{str(report.get('status') or '-'):<12} "
-                    f"{str(report.get('id') or '-'):<34} "
-                    f"{format_report_timestamp(report.get('timestamp'))}"
+                report_type = str(report.get("type") or "-")
+                status = str(report.get("status") or "-")
+
+                console.print(
+                    f"[{type_colors.get(report_type, 'white')}]"
+                    f"{report_type:<18}[/] "
+                    f"[{status_colors.get(status, 'white')}]"
+                    f"{status:<12}[/] "
+                    f"[bold]{str(report.get('id') or '-'):<34}[/] "
+                    f"[dim]{format_report_timestamp(report.get('timestamp'))}[/]"
                 )
 
-            print(f"\n{len(reports)} report(s) found.")
+            console.print(
+                f"\n[bold green]{len(reports)}[/] report(s) found."
+            )
             return 0
 
-        selected_reports = reports
-
-        if args.report_type:
-            selected_reports = [
-                report for report in selected_reports
-                if report["type"] == args.report_type
-            ]
-
-        if args.report_id == "latest":
-            matches = selected_reports[:1]
-        else:
-            matches = [
-                report for report in selected_reports
-                if report["id"] == args.report_id
-            ]
-
-        if not matches:
-            parser.error(
-                f"No agent report found with ID: {args.report_id}"
+        try:
+            report = resolve_report(
+                reports,
+                args.report_id,
+                report_type=args.report_type,
             )
-
-        if len(matches) > 1:
-            parser.error(
-                "Report ID is ambiguous; specify "
-                "--type analysis or orchestration."
-            )
-
-        report = matches[0]
+        except ValueError as exc:
+            parser.error(str(exc))
         report_path = Path(report["path"])
 
         if args.reports_command == "show":
@@ -526,6 +539,8 @@ def _main():
                     display_orchestration_report(report_data)
 
             except Exception as error:
+                if debug:
+                    raise
                 parser.error(format_cli_error(error))
 
             return 0
@@ -552,6 +567,8 @@ def _main():
                     output_path=args.output,
                 )
             except Exception as error:
+                if debug:
+                    raise
                 parser.error(format_cli_error(error))
 
             print(f"Report exported: {output}")
@@ -596,6 +613,8 @@ def _main():
             return 0
 
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
     if args.mode == "compare":
@@ -644,6 +663,8 @@ def _main():
             return 130
 
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
         failed = sum(
@@ -701,6 +722,8 @@ def _main():
         try:
             task = resolve_task(args.task)
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
         try:
@@ -742,6 +765,8 @@ def _main():
                 )
 
         except Exception as error:
+            if debug:
+                raise
             parser.error(format_cli_error(error))
 
         mode = "different_tasks"
@@ -793,12 +818,11 @@ def _main():
     return 1 if failed or result.report_error else 0
 
 def main():
-    import sys
 
     debug = "--debug" in sys.argv[1:]
 
     try:
-        return _main()
+        return _main(debug=debug)
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130

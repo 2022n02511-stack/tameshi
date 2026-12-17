@@ -74,7 +74,7 @@ def test_dashboard_displays_summary_and_agents():
     assert "TAMESHI ANALYSIS REPORT" in rendered
     assert "analysis-123" in rendered
     assert "PARTIAL" in rendered
-    assert "Success rate" in rendered
+    assert "Execution success rate" in rendered
     assert "reviewer" in rendered
     assert "test-review" in rendered
     assert "COMPLETED" in rendered

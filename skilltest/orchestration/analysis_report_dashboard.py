@@ -120,7 +120,7 @@ def build_kpi_cards(total, success_ratio, success_pct, duration, total_tokens):
     items = [
         ("Agents", str(total), "bold cyan", "bright_black"),
         (
-            "Success rate",
+            "Execution success rate",
             f"{success_pct:.1f}%",
             f"bold {rate_style(success_ratio)}",
             "bright_black",
@@ -159,7 +159,7 @@ def build_summary_table(total, completed, failed, success_pct, duration):
         "Failed",
         Text(str(failed), style="bold red" if failed else "dim"),
     )
-    table.add_row("Success rate", f"{success_pct:.1f}%")
+    table.add_row("Execution success rate", f"{success_pct:.1f}%")
     table.add_row("Total duration", fmt_duration(duration))
 
     return table

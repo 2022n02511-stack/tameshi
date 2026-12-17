@@ -15,6 +15,38 @@ from skilltest.orchestration.analysis_report_export import (
 
 @pytest.fixture
 def analysis_report(tmp_path):
+
+    reviewer_result = tmp_path / "reviewer" / "result.json"
+    reviewer_result.parent.mkdir()
+    reviewer_result.write_text(
+        json.dumps({
+            "response": "Review completed successfully.",
+            "tool_calls": [
+                {
+                    "name": "read_file",
+                    "arguments": {"path": "main.py"},
+                    "result": "File contents",
+                },
+                {
+                    "name": "search",
+                    "arguments": {"query": "TODO"},
+                    "result": "No matches",
+                },
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    analyst_result = tmp_path / "analyst" / "result.json"
+    analyst_result.parent.mkdir()
+    analyst_result.write_text(
+        json.dumps({
+            "response": None,
+            "tool_calls": [],
+        }),
+        encoding="utf-8",
+    )
+
     report = {
         "schema_version": 1,
         "report_type": "analysis",
@@ -41,7 +73,7 @@ def analysis_report(tmp_path):
                 "output_tokens": 30,
                 "total_tokens": 90,
                 "error": None,
-                "result_file": "reviewer/result.json",
+                "result_file": str(reviewer_result),
                 "failure_category": None
             },
             {
@@ -54,7 +86,7 @@ def analysis_report(tmp_path):
                 "output_tokens": None,
                 "total_tokens": None,
                 "error": "Request failed",
-                "result_file": "analyst/result.json",
+                "result_file": str(analyst_result),
                 "failure_category": "provider_api_error",
             },
         ],
@@ -88,10 +120,63 @@ def test_export_analysis_json(analysis_report):
     output = export_analysis_json(path)
 
     assert output.is_file()
-    assert json.loads(output.read_text()) == expected
-    assert json.loads(output.read_text())["agents"][1]["failure_category"] == "provider_api_error"
+
+    exported = json.loads(output.read_text(encoding="utf-8"))
+
+    expected = json.loads(json.dumps(expected))
+    expected["agents"][0]["response"] = (
+        "Review completed successfully."
+    )
+    expected["agents"][0]["tool_calls"] = [
+        {
+            "name": "read_file",
+            "arguments": {"path": "main.py"},
+            "result": "File contents",
+        },
+        {
+            "name": "search",
+            "arguments": {"query": "TODO"},
+            "result": "No matches",
+        },
+    ]
+    expected["agents"][1]["response"] = None
+    expected["agents"][1]["tool_calls"] = []
+
+    assert exported == expected
+    assert exported["agents"][1]["failure_category"] == (
+        "provider_api_error"
+    )
+
+def test_export_analysis_json_includes_agent_details(analysis_report):
+    path, _ = analysis_report
+
+    output = export_analysis_json(path)
+    exported = json.loads(output.read_text(encoding="utf-8"))
+
+    reviewer = exported["agents"][0]
+
+    assert reviewer["response"] == "Review completed successfully."
+    assert len(reviewer["tool_calls"]) == 2
+    assert reviewer["tool_calls"][0]["name"] == "read_file"
 
 
+def test_export_analysis_json_handles_missing_agent_result(
+    analysis_report,
+):
+    path, report = analysis_report
+
+    report["agents"][0]["result_file"] = str(
+        path.parent / "missing" / "result.json"
+    )
+    path.write_text(json.dumps(report), encoding="utf-8")
+
+    output = export_analysis_json(path)
+    exported = json.loads(output.read_text(encoding="utf-8"))
+
+    reviewer = exported["agents"][0]
+
+    assert reviewer.get("response") is None
+    assert reviewer.get("tool_calls") == []
 
 def test_build_analysis_text_report(analysis_report):
     _, report = analysis_report
@@ -133,6 +218,14 @@ def test_export_analysis_csv(analysis_report):
     assert rows[1]["input_tokens"] == ""
     assert rows[1]["error"] == "Request failed"
     assert rows[1]["failure_category"] == "provider_api_error"
+    assert rows[0]["response"] == "Review completed successfully."
+
+    tool_calls = json.loads(rows[0]["tool_calls"])
+    assert len(tool_calls) == 2
+    assert tool_calls[0]["name"] == "read_file"
+
+    assert rows[1]["response"] == ""
+    assert json.loads(rows[1]["tool_calls"]) == []
 
 
 
@@ -165,6 +258,10 @@ def test_export_analysis_html(analysis_report):
     assert 'JSON.stringify(data, null, 2)' in html
     assert "provider_api_error" in html
     assert "Failure category" in html
+    assert "Response" in html
+    assert "Tool calls" in html
+    assert "Review completed successfully." in html
+    assert "read_file" in html
 
 def test_export_analysis_html_custom_path(analysis_report, tmp_path):
     path, _ = analysis_report

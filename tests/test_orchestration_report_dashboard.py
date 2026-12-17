@@ -58,7 +58,7 @@ def test_dashboard_displays_summary_and_agent_results():
     assert "TAMESHI ORCHESTRATION REPORT" in rendered
     assert "orch-123" in rendered
     assert "Total agents" in rendered
-    assert "Success rate" in rendered
+    assert "Execution success rate" in rendered
     assert "agent-1" in rendered
     assert "agent-2" in rendered
     assert "COMPLETED" in rendered

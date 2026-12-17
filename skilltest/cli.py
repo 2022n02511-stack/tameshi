@@ -24,7 +24,10 @@ from skilltest.export_report import (
     export_html_report,
     export_txt_report,
     export_csv_report,
-    export_individual_json_report
+    export_individual_json_report,
+    export_individual_csv_report,
+    export_individual_txt_report,
+    export_individual_html_report,
 )
 
 from skilltest.artifact_report import (
@@ -32,7 +35,11 @@ from skilltest.artifact_report import (
     display_run_artifacts,
 )
 from importlib.metadata import PackageNotFoundError, version
-from skilltest.report_manager import discover_reports
+from skilltest.report_manager import (
+    discover_reports,
+    filter_reports,
+    resolve_report,
+)
 from rich.console import Console
 from skilltest.comparison_report import export_comparison_csv
 from skilltest.cli_errors import handle_cli_exception
@@ -54,7 +61,7 @@ def get_version():
     try:
         return version("tameshi")
     except PackageNotFoundError:
-        return "0.1.0"
+        return "0.1.2"
 
 
 def _main():
@@ -210,12 +217,7 @@ def _main():
     reports_list_parser.add_argument(
         "--type",
         dest="report_type",
-        choices=[
-            "benchmark_run",
-            "benchmark_experiment",
-            "analysis",
-            "orchestration",
-        ],
+        choices=["benchmark_run", "benchmark_experiment"],
         help="Only show reports of this type",
     )
 
@@ -289,11 +291,10 @@ def _main():
         if args.reports_command == "list":
             reports = discover_reports(args.runs_dir)
 
-            if args.report_type:
-                reports = [
-                    report for report in reports
-                    if report["type"] == args.report_type
-                ]
+            reports = [
+                report for report in reports
+                if report["type"] in {"benchmark_run", "benchmark_experiment"}
+            ]
 
             console = Console()
 
@@ -312,8 +313,6 @@ def _main():
             type_colors = {
                 "benchmark_run": "cyan",
                 "benchmark_experiment": "blue",
-                "analysis": "magenta",
-                "orchestration": "bright_cyan",
             }
 
             status_colors = {
@@ -350,44 +349,35 @@ def _main():
             return
 
         if args.reports_command == "show":
-            reports = discover_reports(args.runs_dir)
-            matches = [
+            reports = filter_reports(
+                discover_reports(args.runs_dir),
+                report_type=args.report_type,
+            )
+
+            reports = [
                 report for report in reports
-                if report["id"] == args.report_id
-                and report["type"] in {
+                if report["type"] in {
                     "benchmark_run",
                     "benchmark_experiment",
                 }
             ]
 
-            if args.report_type:
-                matches = [
-                    report for report in matches
-                    if report["type"] == args.report_type
-                ]
-
-            if not matches:
-                parser.error(f"No benchmark report found with ID: {args.report_id}")
-
-            if len(matches) > 1:
-                parser.error(
-                    "Report ID is ambiguous; specify --type "
-                    "(benchmark_run or benchmark_experiment)"
-                )
-
-            report = matches[0]
+            try:
+                report = resolve_report(reports, args.report_id)
+            except ValueError as exc:
+                parser.error(str(exc))
 
             try:
                 if report["type"] == "benchmark_experiment":
                     display_experiment_artifacts(
                         runs_dir=args.runs_dir,
-                        experiment_id=args.report_id,
+                        experiment_id=report["id"],
                         full=args.full,
                     )
                 else:
                     display_run_artifacts(
                         runs_dir=args.runs_dir,
-                        run_id=args.report_id,
+                        run_id=report["id"],
                         full=args.full,
                     )
             except ValueError as exc:
@@ -436,16 +426,39 @@ def _main():
                     f"--type {args.report_type} requires a report ID"
                 )
 
-            if args.format != "json":
+            exporters = {
+                "json": export_individual_json_report,
+                "csv": export_individual_csv_report,
+                "txt": export_individual_txt_report,
+                "html": export_individual_html_report,
+            }
+
+            if args.format not in exporters:
                 parser.error(
-                    "Individual benchmark reports currently support JSON only"
+                    "Unsupported individual benchmark report format"
                 )
 
+            reports = filter_reports(
+                discover_reports(args.runs_dir),
+                report_type=args.report_type,
+            )
+
+            reports = [
+                report
+                for report in reports
+                if report.get("type") in {
+                    "benchmark_run",
+                    "benchmark_experiment",
+                }
+            ]
+
             try:
-                output_path = export_individual_json_report(
+                report = resolve_report(reports, args.report_id)
+
+                output_path = exporters[args.format](
                     runs_dir=args.runs_dir,
-                    report_id=args.report_id,
-                    report_type=args.report_type,
+                    report_id=report["id"],
+                    report_type=report["type"],
                     output_path=args.output,
                 )
             except ValueError as exc:
@@ -700,9 +713,11 @@ def _main():
         welcome_marker.parent.mkdir(parents=True, exist_ok=True)
         welcome_marker.touch()
 
-    print(f"Task: {task.id}")
-    print(f"Provider: {args.provider}")
-    print(f"Model: {adapter.model}")
+    console = Console()
+
+    console.print(f"[bold #4C8DFF]Task:[/] [bold]{task.id}[/]")
+    console.print(f"[bold #4C8DFF]Provider:[/] {args.provider}")
+    console.print(f"[bold #4C8DFF]Model:[/] {adapter.model}")
 
     # Experiment mode.
     if args.experiment:
@@ -726,7 +741,7 @@ def _main():
         return
 
     # Ordinary single-task mode.
-    print("\nRunning single benchmark...")
+    console.print("\n[yellow]Running single benchmark...[/]")
 
     result = run_task(
         task=task,
@@ -735,19 +750,42 @@ def _main():
         runs_dir=args.runs_dir,
     )
 
-    print("\n========== BENCHMARK RESULT ==========")
-    print(f"Agent execution successful: {result.agent_success}")
-    print(f"Task tests passed:           {result.evaluation_passed}")
-    print(f"Provider:                    {result.provider}")
-    print(f"Model:                       {result.model}")
-    print(f"Workspace:                   {result.workspace}")
-    print(f"Result file:                 {result.result_file}")
+
+    execution_color = "green" if result.agent_success else "red"
+
+    if result.evaluation_passed is None:
+        evaluation_text = "[yellow]Skipped[/]"
+    else:
+        evaluation_color = "green" if result.evaluation_passed else "red"
+        evaluation_text = (
+            f"[{evaluation_color}]{result.evaluation_passed}[/]"
+        )
+
+    end_to_end_success = (
+        result.agent_success and result.evaluation_passed is True
+    )
+    end_to_end_color = "green" if end_to_end_success else "red"
+
+    console.print("\n[bold #4C8DFF]========== BENCHMARK RESULT ==========[/]")
+    console.print(
+        f"Agent execution successful: [{execution_color}]{result.agent_success}[/]"
+    )
+    console.print(f"Task tests passed:           {evaluation_text}")
+    console.print(
+        f"End-to-end success:          [{end_to_end_color}]{end_to_end_success}[/]"
+    )
+    console.print(f"Provider:                    {result.provider}")
+    console.print(f"Model:                       {result.model}")
+    console.print(f"Workspace:                   {result.workspace}")
+    console.print(f"Result file:                 {result.result_file}")
 
     if result.evaluation_error:
-        print(f"Evaluation error:            {result.evaluation_error}")
+        console.print(
+            f"[yellow]Evaluation error: {result.evaluation_error}[/]"
+        )
 
-    print("\n========== EVALUATOR OUTPUT ==========")
-    print(result.evaluation_output)
+    console.print("\n[bold #4C8DFF]========== EVALUATOR OUTPUT ==========[]")
+    console.print(result.evaluation_output)
 
 def main():
     debug = "--debug" in sys.argv[1:]

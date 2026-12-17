@@ -109,7 +109,9 @@ def discover_reports(runs_dir):
             if not report:
                 continue
 
-            summary = report.get("summary", {})
+            summary = report.get("summary")
+            if not isinstance(summary, dict):
+                summary = {}
 
             reports.append({
                 "type": "orchestration",
@@ -121,24 +123,131 @@ def discover_reports(runs_dir):
                 "model": None,
                 "task": None,
                 "status": (
-                    "completed"
-                    if summary.get("failed", 0) == 0
-                    and summary.get("other", 0) == 0
-                    else "failed"
-                ),
+                        "completed"
+                        if summary
+                        and summary.get("failed", 0) == 0
+                        and summary.get("other", 0) == 0
+                        else "failed"
+                    ),
                 "path": str(report_path),
             })
 
-    reports.sort(
-        key=lambda report: (
-            _timestamp(report["timestamp"])
-            if isinstance(report["timestamp"], str)
-            else datetime.fromtimestamp(
-                report["timestamp"], tz=timezone.utc
-            ) if isinstance(report["timestamp"], (int, float))
-            else datetime.min.replace(tzinfo=timezone.utc)
-        ),
-        reverse=True,
-    )
+    def sort_key(report):
+        value = report.get("timestamp")
+
+        if isinstance(value, str):
+            parsed = _timestamp(value)
+            return parsed or datetime.min.replace(tzinfo=timezone.utc)
+
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            try:
+                return datetime.fromtimestamp(value, tz=timezone.utc)
+            except (OverflowError, OSError, ValueError):
+                pass
+
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+    reports.sort(key=sort_key, reverse=True)
 
     return reports
+
+def resolve_report(reports, identifier, report_type=None):
+    """Resolve a report by latest, exact ID, position, or unique prefix."""
+    candidates = list(reports)
+
+    if report_type:
+        candidates = [
+            report for report in candidates
+            if report.get("type") == report_type
+        ]
+
+    identifier = str(identifier).strip()
+
+    if not identifier:
+        raise ValueError("Report identifier cannot be empty.")
+
+    if identifier.lower() == "latest":
+        if not candidates:
+            raise ValueError("No report found.")
+        return candidates[0]
+
+    exact_matches = [
+        report for report in candidates
+        if str(report.get("id", "")) == identifier
+    ]
+
+    if exact_matches:
+        return exact_matches[0]
+
+    if identifier.isdigit():
+        position = int(identifier)
+
+        if position < 1 or position > len(candidates):
+            raise ValueError(
+                f"No report at position {position}."
+            )
+
+        return candidates[position - 1]
+
+    prefix_matches = [
+        report for report in candidates
+        if str(report.get("id", "")).startswith(identifier)
+    ]
+
+    if not prefix_matches:
+        raise ValueError(f"No report found with ID: {identifier}")
+
+    if len(prefix_matches) > 1:
+        raise ValueError(
+            f"Report ID prefix '{identifier}' is ambiguous."
+        )
+
+    return prefix_matches[0]
+
+def select_reports(reports, identifiers, report_type=None):
+    """Resolve multiple report identifiers, removing duplicates."""
+    selected = []
+    seen = set()
+
+    for identifier in identifiers:
+        report = resolve_report(
+            reports,
+            identifier,
+            report_type=report_type,
+        )
+
+        report_id = str(report.get("id", ""))
+
+        if report_id not in seen:
+            selected.append(report)
+            seen.add(report_id)
+
+    return selected
+
+def filter_reports(
+    reports,
+    report_type=None,
+    status=None,
+    provider=None,
+    model=None,
+    task=None,
+):
+    """Filter discovered reports by their available metadata."""
+    filters = {
+        "type": report_type,
+        "status": status,
+        "provider": provider,
+        "model": model,
+        "task": task,
+    }
+
+    return [
+        report
+        for report in reports
+        if all(
+            expected is None
+            or str(report.get(field, "")).casefold()
+            == str(expected).casefold()
+            for field, expected in filters.items()
+        )
+    ]

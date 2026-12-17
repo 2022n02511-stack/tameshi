@@ -203,6 +203,17 @@ def test_reports_export_benchmark_run(monkeypatch, capsys):
     monkeypatch.setattr(cli, "export_individual_json_report", export)
 
     monkeypatch.setattr(
+    cli,
+    "discover_reports",
+    lambda _: [
+        {
+            "id": "run-123",
+            "type": "benchmark_run",
+        }
+    ],
+    )
+
+    monkeypatch.setattr(
         sys,
         "argv",
         [
@@ -223,6 +234,135 @@ def test_reports_export_benchmark_run(monkeypatch, capsys):
     )
     assert "/tmp/run.json" in capsys.readouterr().out
 
+
+def test_reports_export_benchmark_run_csv(monkeypatch, capsys):
+    export = MagicMock(return_value="/tmp/run.csv")
+    monkeypatch.setattr(cli, "export_individual_csv_report", export)
+
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda _: [
+            {
+                "id": "run-123",
+                "type": "benchmark_run",
+            }
+        ],
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", "run-123",
+            "--type", "benchmark_run",
+            "--format", "csv",
+            "--runs-dir", "/tmp/runs",
+        ],
+    )
+
+    cli.main()
+
+    export.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        report_id="run-123",
+        report_type="benchmark_run",
+        output_path=None,
+    )
+    assert "/tmp/run.csv" in capsys.readouterr().out
+
+
+def test_reports_export_benchmark_run_txt(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_exporter(**kwargs):
+        calls.append(kwargs)
+        return tmp_path / "run-123.txt"
+
+    monkeypatch.setattr(
+        cli,
+        "export_individual_txt_report",
+        fake_exporter,
+    )
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda _: [
+            {"id": "run-123", "type": "benchmark_run"},
+        ],
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+        "tameshi",
+        "reports",
+        "export",
+        "run-123",
+        "--type",
+        "benchmark_run",
+        "--format",
+        "txt",
+    ]
+    )
+
+    cli.main()
+
+    assert calls == [
+        {
+            "runs_dir": str(cli.get_default_runs_dir()),
+            "report_id": "run-123",
+            "report_type": "benchmark_run",
+            "output_path": None,
+        },
+    ]
+
+def test_reports_export_benchmark_run_html(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_exporter(**kwargs):
+        calls.append(kwargs)
+        return tmp_path / "run-123.html"
+
+    monkeypatch.setattr(
+        cli,
+        "export_individual_html_report",
+        fake_exporter,
+    )
+    monkeypatch.setattr(
+        cli,
+        "discover_reports",
+        lambda _: [
+            {"id": "run-123", "type": "benchmark_run"},
+        ],
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "reports",
+            "export",
+            "run-123",
+            "--type",
+            "benchmark_run",
+            "--format",
+            "html",
+        ],
+    )
+
+    cli.main()
+
+    assert calls == [
+        {
+            "runs_dir": str(cli.get_default_runs_dir()),
+            "report_id": "run-123",
+            "report_type": "benchmark_run",
+            "output_path": None,
+        },
+    ]
 
 def test_reports_export_archive(monkeypatch):
     export = MagicMock(return_value="/tmp/archive.json")
@@ -277,7 +417,7 @@ def test_reports_export_rejects_unsupported_individual_format(monkeypatch):
         [
             "tameshi", "reports", "export", "run-123",
             "--type", "benchmark_run",
-            "--format", "html",
+            "--format", "pdf",
         ],
     )
 
@@ -362,6 +502,58 @@ def test_cli_resolves_builtin_experiment_resources(
     assert kwargs["skill_file"] == cli.resolve_skill_path("python")
     assert kwargs["control_file"] == cli.resolve_control_path("python")
 
+def test_cli_colors_benchmark_outcomes(monkeypatch, tmp_path):
+    adapter = MagicMock()
+    adapter.model = "mock-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=adapter),
+    )
+    monkeypatch.setattr(
+        cli,
+        "load_task",
+        MagicMock(return_value=MagicMock(id="test-task")),
+    )
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+
+    result = MagicMock(
+        agent_success=True,
+        evaluation_passed=False,
+        evaluation_error=None,
+        evaluation_output="Tests failed.",
+        provider="groq",
+        model="mock-model",
+        workspace="/tmp/workspace",
+        result_file="/tmp/result.json",
+    )
+    monkeypatch.setattr(cli, "run_task", MagicMock(return_value=result))
+
+    console = MagicMock()
+    monkeypatch.setattr(cli, "Console", MagicMock(return_value=console))
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "--provider", "groq",
+            "--task", "buggy_calculator",
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    cli.main()
+
+    output = "\n".join(
+        str(call.args[0])
+        for call in console.print.call_args_list
+        if call.args
+    )
+
+    assert "[green]True[/]" in output
+    assert "[red]False[/]" in output
 
 def test_cli_accepts_custom_experiment_resource_paths(
     monkeypatch,
@@ -487,3 +679,127 @@ def test_cli_rejects_unknown_task_before_provider_initialization(
 
     assert exc.value.code == 2
     adapter_class.assert_not_called()
+
+def test_reports_show_benchmark_run_by_short_id(monkeypatch):
+    reports = [
+        {"id": "run-123456", "type": "benchmark_run"},
+        {"id": "run-789012", "type": "benchmark_run"},
+    ]
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+
+    display = MagicMock()
+    monkeypatch.setattr(cli, "display_run_artifacts", display)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "run-123"],
+    )
+
+    cli.main()
+
+    display.assert_called_once_with(
+        runs_dir=str(cli.get_default_runs_dir()),
+        run_id="run-123456",
+        full=False,
+    )
+
+
+def test_reports_show_benchmark_run_by_position(monkeypatch):
+    reports = [
+        {"id": "run-111", "type": "benchmark_run"},
+        {"id": "run-222", "type": "benchmark_run"},
+    ]
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+
+    display = MagicMock()
+    monkeypatch.setattr(cli, "display_run_artifacts", display)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "show", "2"],
+    )
+
+    cli.main()
+
+    display.assert_called_once_with(
+        runs_dir=str(cli.get_default_runs_dir()),
+        run_id="run-222",
+        full=False,
+    )    
+
+@pytest.mark.parametrize(
+    "report_id, report_type, reports",
+    [
+        (
+            "unknown-id",
+            "benchmark_run",
+            [{"id": "run-123", "type": "benchmark_run"}],
+        ),
+        (
+            "run-123",
+            "benchmark_experiment",
+            [{"id": "run-123", "type": "benchmark_run"}],
+        ),
+    ],
+)
+def test_reports_export_rejects_unknown_or_mismatched_report(
+    monkeypatch, report_id, report_type, reports
+):
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", report_id,
+            "--type", report_type,
+            "--format", "json",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("report_type", ["archive", "comparison"])
+def test_reports_export_bulk_rejects_report_id(monkeypatch, report_type):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "export", "some-id",
+            "--type", report_type,
+            "--format", "csv",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+
+def test_reports_list_shows_only_benchmark_reports(monkeypatch, capsys):
+    reports = [
+        {"id": "run-1", "type": "benchmark_run", "status": "completed"},
+        {"id": "exp-1", "type": "benchmark_experiment", "status": "completed"},
+        {"id": "analysis-1", "type": "analysis", "status": "completed"},
+        {"id": "orch-1", "type": "orchestration", "status": "completed"},
+    ]
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "list", "--runs-dir", "/tmp/runs"],
+    )
+
+    cli.main()
+
+    output = capsys.readouterr().out
+    assert "run-1" in output
+    assert "exp-1" in output
+    assert "analysis-1" not in output
+    assert "orch-1" not in output
+    assert "2 report(s) found." in output

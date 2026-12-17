@@ -1,4 +1,3 @@
-
 {
   "version": 1,
   "project_root": ".",
@@ -11,34 +10,28 @@
   "shared_files": [],
   "agents": [
     {
-      "id": "orchestration-review",
-      "role": "analyst",
+      "id": "project-summarizer",
       "provider": "groq",
-      "model": "qwen/qwen3.8-27b",
-      "task": "Review the assigned orchestration code. Read the specified file and provide three findings. Do not modify files.",
+      "model": "openai/gpt-oss-20b",
+      "role": "analyst",
+      "task": "Read the project README and summarize the project's purpose in 5 concise bullet points.",
       "permissions": "read_only",
       "workspace": {
         "mode": "isolated"
       },
-      "depends_on": [],
-      "files": [
-        "skilltest/orchestration/analysis_runner.py"
-      ]
+      "files": ["."]
     },
     {
-      "id": "test-review",
-      "role": "analyst",
+      "id": "structure-reviewer",
       "provider": "groq",
-      "model": "qwen/qwen3.8-27b",
-      "task": "Review the assigned test code. Read the specified file and provide three observations. Do not modify files.",
+      "model": "openai/gpt-oss-20b",
+      "role": "reviewer",
+      "task": "Inspect the project structure and identify its 3 most important directories or files. Briefly explain their purpose.",
       "permissions": "read_only",
       "workspace": {
         "mode": "isolated"
       },
-      "depends_on": [],
-      "files": [
-        "tests/test_orchestration.py"
-      ]
+      "files": ["."]
     }
   ]
 }

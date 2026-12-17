@@ -11,10 +11,10 @@ from skilltest.adapters.errors import (
 EXPECTED_ERRORS = (
     ValueError,
     FileNotFoundError,
+    FileExistsError,
     NotADirectoryError,
     IsADirectoryError,
-    PermissionError,
-)
+    PermissionError,)
 
 
 def format_cli_error(error):

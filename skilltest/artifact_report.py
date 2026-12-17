@@ -22,18 +22,41 @@ CONDITION_COLORS = {
 # Data loading
 # ------------------------------------------------------------
 
+
 def load_json(path):
     try:
         with Path(path).open(encoding="utf-8") as file:
-            return json.load(file)
+            data = json.load(file)
+        return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
 
 
 def find_experiment(runs_dir, experiment_id):
-    base = Path(runs_dir) / "experiments" / experiment_id
-    record = load_json(base / "experiment.json")
+    root = Path(runs_dir).resolve()
+    base = root / "experiments" / str(experiment_id)
 
+    try:
+        base = base.resolve(strict=True)
+        if not base.is_relative_to(root) or not base.is_dir():
+            raise ValueError
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError(
+            f"Experiment not found: {experiment_id}"
+        ) from None
+
+    manifest = base / "experiment.json"
+
+    try:
+        manifest = manifest.resolve(strict=True)
+        if not manifest.is_relative_to(base) or not manifest.is_file():
+            raise ValueError
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError(
+            f"Experiment not found: {experiment_id}"
+        ) from None
+
+    record = load_json(manifest)
     if not record:
         raise ValueError(f"Experiment not found: {experiment_id}")
 
@@ -41,20 +64,30 @@ def find_experiment(runs_dir, experiment_id):
 
 
 def find_run(runs_dir, run_id):
-    matches = list(Path(runs_dir).rglob(f"{run_id}/result.json"))
+    root = Path(runs_dir).resolve()
 
-    # Also support searching by run ID inside result records.
+    matches = list(root.rglob(f"{run_id}/result.json"))
+
     if not matches:
-        for path in Path(runs_dir).rglob("result.json"):
+        for path in root.rglob("result.json"):
             record = load_json(path)
             if record.get("run_id") == run_id:
                 matches.append(path)
 
-    if not matches:
-        raise ValueError(f"Run not found: {run_id}")
+    for path in matches:
+        try:
+            resolved = path.resolve(strict=True)
+            if not resolved.is_relative_to(root) or not resolved.is_file():
+                continue
 
-    path = matches[0]
-    return path.parent, load_json(path)
+            record = load_json(resolved)
+            if record:
+                return resolved.parent, record
+        except (OSError, RuntimeError, ValueError):
+            continue
+
+    raise ValueError(f"Run not found: {run_id}")
+
 
 
 # ------------------------------------------------------------
@@ -337,8 +370,17 @@ def build_agent_details(record):
     return table
 
 
+
 def build_tool_calls(record, full=False):
-    calls = (record.get("agent_result") or {}).get("tool_calls") or []
+    agent_result = record.get("agent_result")
+    if not isinstance(agent_result, dict):
+        agent_result = {}
+
+    calls = agent_result.get("tool_calls")
+    if not isinstance(calls, list):
+        calls = []
+
+    calls = [call for call in calls if isinstance(call, dict)]
 
     if not calls:
         return Text("No tool calls recorded.", style="dim")
@@ -406,14 +448,17 @@ def build_evaluation(record, full=False):
 
 
 def build_prompt(run_dir, full=False):
-    path = run_dir / "prompt.txt"
-
-    if not path.exists():
-        return Text("Prompt artifact not found.", style="dim")
-
     try:
+        root = Path(run_dir).resolve(strict=True)
+        path = (root / "prompt.txt").resolve(strict=True)
+
+        if not path.is_relative_to(root) or not path.is_file():
+            return Text("Prompt artifact not found.", style="dim")
+
         prompt = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except FileNotFoundError:
+        return Text("Prompt artifact not found.", style="dim")
+    except (OSError, RuntimeError, ValueError, UnicodeDecodeError):
         return Text("Prompt artifact could not be read.", style="red")
 
     return Text(
@@ -423,12 +468,17 @@ def build_prompt(run_dir, full=False):
 
 
 def build_agent_response(record, full=False):
-    response = (record.get("agent_result") or {}).get("response")
+    agent_result = record.get("agent_result")
+    if not isinstance(agent_result, dict):
+        agent_result = {}
+
+    response = agent_result.get("response")
 
     return Text(
         truncate(response, None if full else 3000),
         overflow="fold",
     )
+
 
 
 def build_run_body(console, record, run_dir, full, narrow, inner):
@@ -476,7 +526,18 @@ def display_experiment_artifacts(
     console = console or Console()
 
     experiment_dir, experiment = find_experiment(runs_dir, experiment_id)
-    manifest = load_json(experiment_dir / "experiment_manifest.json")
+    manifest_path = experiment_dir / "experiment_manifest.json"
+    try:
+        manifest_path = manifest_path.resolve(strict=True)
+        if (
+            not manifest_path.is_relative_to(experiment_dir.resolve())
+            or not manifest_path.is_file()
+        ):
+            manifest = {}
+        else:
+            manifest = load_json(manifest_path)
+    except (OSError, RuntimeError, ValueError):
+        manifest = {}
 
     provider = str(experiment.get("provider", "unknown")).lower()
     color = PROVIDER_COLORS.get(provider, DEFAULT_PROVIDER_COLOR)
@@ -531,9 +592,24 @@ def display_experiment_artifacts(
         )
     )
 
-    for run in experiment.get("runs", []):
+    runs = experiment.get("runs", [])
+    if not isinstance(runs, list):
+        runs = []
+
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
         run_dir = experiment_dir / "runs" / str(run.get("run_id", ""))
-        record = load_json(run.get("result_file") or run_dir / "result.json")
+        result_file = run.get("result_file") or run_dir / "result.json"
+        try:
+            runs_root = (experiment_dir / "runs").resolve(strict=True)
+            result_path = Path(result_file).resolve(strict=True)
+            if not result_path.is_relative_to(runs_root) or not result_path.is_file():
+                raise ValueError
+            record = load_json(result_path)
+            run_dir = result_path.parent
+        except (OSError, RuntimeError, TypeError, ValueError):
+            record = {}
 
         if not record:
             console.print(
