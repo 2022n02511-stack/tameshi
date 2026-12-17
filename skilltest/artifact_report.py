@@ -22,18 +22,41 @@ CONDITION_COLORS = {
 # Data loading
 # ------------------------------------------------------------
 
+
 def load_json(path):
     try:
         with Path(path).open(encoding="utf-8") as file:
-            return json.load(file)
+            data = json.load(file)
+        return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
 
 
 def find_experiment(runs_dir, experiment_id):
-    base = Path(runs_dir) / "experiments" / experiment_id
-    record = load_json(base / "experiment.json")
+    root = Path(runs_dir).resolve()
+    base = root / "experiments" / str(experiment_id)
 
+    try:
+        base = base.resolve(strict=True)
+        if not base.is_relative_to(root) or not base.is_dir():
+            raise ValueError
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError(
+            f"Experiment not found: {experiment_id}"
+        ) from None
+
+    manifest = base / "experiment.json"
+
+    try:
+        manifest = manifest.resolve(strict=True)
+        if not manifest.is_relative_to(base) or not manifest.is_file():
+            raise ValueError
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError(
+            f"Experiment not found: {experiment_id}"
+        ) from None
+
+    record = load_json(manifest)
     if not record:
         raise ValueError(f"Experiment not found: {experiment_id}")
 
@@ -41,20 +64,30 @@ def find_experiment(runs_dir, experiment_id):
 
 
 def find_run(runs_dir, run_id):
-    matches = list(Path(runs_dir).rglob(f"{run_id}/result.json"))
+    root = Path(runs_dir).resolve()
 
-    # Also support searching by run ID inside result records.
+    matches = list(root.rglob(f"{run_id}/result.json"))
+
     if not matches:
-        for path in Path(runs_dir).rglob("result.json"):
+        for path in root.rglob("result.json"):
             record = load_json(path)
             if record.get("run_id") == run_id:
                 matches.append(path)
 
-    if not matches:
-        raise ValueError(f"Run not found: {run_id}")
+    for path in matches:
+        try:
+            resolved = path.resolve(strict=True)
+            if not resolved.is_relative_to(root) or not resolved.is_file():
+                continue
 
-    path = matches[0]
-    return path.parent, load_json(path)
+            record = load_json(resolved)
+            if record:
+                return resolved.parent, record
+        except (OSError, RuntimeError, ValueError):
+            continue
+
+    raise ValueError(f"Run not found: {run_id}")
+
 
 
 # ------------------------------------------------------------
