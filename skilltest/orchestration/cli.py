@@ -455,8 +455,6 @@ def _main(debug=False):
 
     if args.mode == "reports":
         console = Console()
-        print("TERMINAL:", console.is_terminal, "COLOR:", console.color_system)
-        print("REPORTS BRANCH HIT")
         runs_dir = (
             Path(args.runs_dir).expanduser()
             if args.runs_dir

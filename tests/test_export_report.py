@@ -233,9 +233,11 @@ def test_html_report_contains_interactive_controls():
     })
 
     assert "<!DOCTYPE html>" in document
-    assert 'id="search"' in document
-    assert 'id="provider"' in document
-    assert 'id="condition"' in document
+    assert 'id: "search"' in document            # built by the page script now
+    assert '"all providers"' in document         # selects are found by label,
+    assert '"all conditions"' in document        # not by id
+    assert 'id="theme"' in document              # still static, from the theme
+    assert 'id="download"' in document
     assert "renderRuns" in document
     assert "__DATA__" not in document
 
@@ -2134,4 +2136,5 @@ def test_archive_html_handles_malformed_runs(tmp_path, monkeypatch):
     assert "Array.isArray(data.experiments)" in content
     assert "const s = obj(item.summary);" in content
     assert "const arts = obj(item.artifacts);" in content
-    assert "obj(arts[k]).status" in content
+    assert "obj(arts.manifest).status" in content      # was "obj(arts[k]).status"
+    assert "obj(arts.experiment).status" in content
