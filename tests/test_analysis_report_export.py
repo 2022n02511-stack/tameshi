@@ -248,13 +248,13 @@ def test_export_analysis_html(analysis_report):
     html = output.read_text(encoding="utf-8")
 
     assert "Tameshi Analysis Report" in html
-    assert "Analysis ledger" in html
+    assert "analysis-report.json" in html                 # was "Analysis ledger"
     assert "analysis-123" in html
     assert "reviewer" in html
     assert "analyst" in html
     assert "reviewer/result.json" in html
     assert "Request failed" in html
-    assert "Download JSON" in html
+    assert "download json" in html                        # was "Download JSON"
     assert 'JSON.stringify(data, null, 2)' in html
     assert "provider_api_error" in html
     assert "Failure category" in html
