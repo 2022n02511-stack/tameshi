@@ -52,15 +52,6 @@ Inspect token usage and model-specific consumption for individual providers.
 
 ## Installation
 
-Clone the repository:
-
-```bash
-git clone https://github.com/2022n02511-stack/tameshi.git
-cd tameshi
-```
-## Installation
-## Installation
-
 Install Tameshi from PyPI:
 
 ```bash
