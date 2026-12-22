@@ -55,7 +55,41 @@ function agg(list) {
 }
 const ALL = agg(runs);
 const by = c => agg(runs.filter(r => r.condition === c));
+  function taskSummaryBlock(tasks) {
+  if (!Array.isArray(tasks)) return null;
 
+  const validTasks = tasks.filter(task =>
+    task && typeof task === "object" &&
+    task.summary && typeof task.summary === "object"
+  );
+
+  if (!validTasks.length) return null;
+
+  const pct = value =>
+    typeof value === "number" && Number.isFinite(value)
+      ? (value * 100).toFixed(1) + "%"
+      : NA;
+
+  return h("div", { class: "stack" }, validTasks.map(task => {
+    const summary = obj(task.summary);
+    const taskId = String(task.task_id ?? "unknown");
+
+  const metrics = ["baseline", "skill", "control"].map(condition => {
+    const item = obj(summary[condition]);
+
+    return [
+      condition,
+      `${item.valid_observations ?? 0} / ${item.scheduled_runs ?? 0}`,
+      `${item.invalid_observations ?? 0} invalid · coverage ${pct(item.observation_coverage)} · pass ${pct(item.valid_observation_pass_rate)}`
+    ];
+  });
+
+    return h("div", { class: "stack" },
+      h("b", { text: taskId }),
+      rows(metrics)
+    );
+  }));
+}
 /* ---- run blocks ---- */
 function artifact(art, label) {
   if (!art || typeof art !== "object") return note(label + " not recorded.");
@@ -259,8 +293,13 @@ function renderExperiments() {
   const q = expSearch.value.trim().toLowerCase();
   const list = experiments.map((item, i) => ({ item: obj(item), i })).filter(({ item }) => {
     const s = obj(item.summary);
-    return !q || [s.id, s.task, s.provider, s.model, s.status].join(" ").toLowerCase().includes(q);
-  });
+    const taskNames = Array.isArray(s.tasks)
+  ? s.tasks.map(task => obj(task).task_id).join(" ")
+  : "";
+
+  return !q || [s.id, s.task, s.provider, s.model, s.status, taskNames]
+    .join(" ").toLowerCase().includes(q);
+    });
   expCount.textContent = `${list.length} of ${experiments.length} experiments`;
   expBody.replaceChildren();
   if (!list.length) expBody.append(h("tr", null, h("td", { colspan: EXP_COLS.length },
@@ -273,7 +312,10 @@ function renderExperiments() {
     const isOpen = openExp.has(i);
     const tr = h("tr", { class: "run", tabindex: "0", "aria-expanded": String(isOpen) },
       h("td", { title: id }, h("span", { class: "caret", text: isOpen ? "\u25be" : "\u25b8" }), "E" + String(i + 1).padStart(2, "0") + "  ", h("span", { class: "mute", text: id.slice(0, 16) })),
-      h("td", { text: s.task || "unknown task" }),
+      h("td", {text: s.experiment_type === "suite"
+        ? (s.task || `Suite (${(s.tasks || []).length} tasks)`)
+        : (s.task || s.task_id || "unknown task")
+      }),
       h("td", null, s.provider || NA, s.model ? h("div", { class: "mute", text: s.model }) : null),
       h("td", { class: "n", text: String(s.run_count ?? linked.length) }),
       h("td", null, linked.length
@@ -292,6 +334,7 @@ function renderExperiments() {
           ["repetitions", s.repetitions != null ? String(s.repetitions) : NA],
           ["record", String(obj(arts.experiment).status || "unknown")],
           ["manifest", String(obj(arts.manifest).status || "unknown")]]),
+        taskSummaryBlock(s.tasks) || note("No per-task summaries recorded."),
         h("div", null, h("button", { class: "btn", type: "button", text: "view runs", onclick: () => showRuns(id) })),
         fold("Raw JSON", code(JSON.stringify(item, null, 2)))))));
   }

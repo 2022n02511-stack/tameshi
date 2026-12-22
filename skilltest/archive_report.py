@@ -317,9 +317,25 @@ def discover_archive(runs_dir, provider=None, model=None):
 
                 add_run(actual_run_id, record)
 
+            experiment_tasks = (
+                experiment.get("tasks")
+                if isinstance(experiment.get("tasks"), list)
+                else []
+            )
+
+            experiment_type = experiment.get("experiment_type")
+            if experiment_type not in {"single", "suite"}:
+                experiment_type = "suite" if experiment_tasks else "single"
+
+            task_label = (
+                f"Suite ({len(experiment_tasks)} tasks)"
+                if experiment_type == "suite"
+                else experiment.get("task_id") or "Unknown"
+            )
+
             experiments.append({
                 "id": experiment.get("experiment_id") or directory.name,
-                "task": experiment.get("task_id", "Unknown"),
+                "task": task_label,
                 "provider": experiment_provider or "Unknown",
                 "model": experiment_model or "Unknown",
                 "repetitions": experiment.get("repetitions"),
@@ -333,6 +349,8 @@ def discover_archive(runs_dir, provider=None, model=None):
                     if experiment_dates else None
                 ),
                 "_directory_name": directory.name,
+                "experiment_type": experiment_type,
+                "tasks": experiment_tasks,
             })
 
     # Discover standalone runs only at the root level.
