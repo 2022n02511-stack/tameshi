@@ -49,13 +49,33 @@ def discover_reports(runs_dir):
         })
 
     for experiment in archive["experiments"]:
+        tasks = experiment.get("tasks")
+        if not isinstance(tasks, list):
+            tasks = []
+
+        task_id = experiment.get("task_id") or experiment.get("task")
+
+        experiment_type = experiment.get("experiment_type")
+        if experiment_type not in {"single", "suite"}:
+            experiment_type = "suite" if tasks else "single"
+
+        task_count = len(tasks) if experiment_type == "suite" else 1
+
+        task_label = (
+            f"Suite ({task_count} tasks)"
+            if experiment_type == "suite"
+            else task_id
+        )
+
         reports.append({
             "type": "benchmark_experiment",
             "id": experiment.get("id"),
             "timestamp": experiment.get("started_at"),
             "provider": experiment.get("provider"),
             "model": experiment.get("model"),
-            "task": experiment.get("task"),
+            "task": task_label,
+            "experiment_type": experiment_type,
+            "task_count": task_count,
             "status": experiment.get("status"),
             "path": str(
                 runs_dir / "experiments"

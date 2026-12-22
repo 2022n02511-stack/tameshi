@@ -370,3 +370,39 @@ def test_discover_reports_handles_out_of_range_numeric_timestamp(
 
     assert len(reports) == 1
     assert reports[0]["id"] == "run-1"
+
+def test_discover_suite_experiment(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        report_manager,
+        "discover_archive",
+        lambda runs_dir: {
+            "runs": {},
+            "experiments": [
+                {
+                    "id": "suite-exp-1",
+                    "started_at": "2026-12-22T10:00:00+00:00",
+                    "provider": "groq",
+                    "model": "test-model",
+                    "experiment_type": "suite",
+                    "tasks": [
+                        {"task_id": "hello_world", "sha256": "abc"},
+                        {"task_id": "buggy_calculator", "sha256": "def"},
+                        {"task_id": "transaction_processor", "sha256": "ghi"},
+                    ],
+                    "status": "completed",
+                }
+            ],
+        },
+    )
+
+    reports = report_manager.discover_reports(tmp_path)
+
+    assert len(reports) == 1
+
+    report = reports[0]
+    assert report["type"] == "benchmark_experiment"
+    assert report["id"] == "suite-exp-1"
+    assert report["experiment_type"] == "suite"
+    assert report["task_count"] == 3
+    assert report["task"] == "Suite (3 tasks)"
+    assert report["status"] == "completed"
