@@ -7,14 +7,14 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from time import monotonic
-
+from skilltest.suite_loader import SuiteTask
 from rich import box
 from rich.console import Console, Group
 from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
-
+from skilltest.exceptions import ExperimentFailedError
 from skilltest.paths import get_default_runs_dir
 from skilltest.runner import run_task
 from skilltest.task_loader import BenchmarkTask
@@ -121,6 +121,23 @@ def build_summary_box(summary, expected, width):
         table.add_row(label, *cells)
 
     row("Total runs", lambda m: f"{m['total_runs']}/{expected}")
+    row(
+        "Valid observations",
+        lambda m: m.get("valid_observations", m["total_runs"]),
+    )
+    row(
+        "Invalid observations",
+        lambda m: m.get("invalid_observations", 0),
+    )
+    row(
+        "Observation coverage",
+        lambda m: pct(m.get("observation_coverage")),
+    )
+    row(
+        "Valid-observation pass rate",
+        lambda m: pct(m.get("valid_observation_pass_rate")),
+        lambda m: rate_style(m.get("valid_observation_pass_rate")),
+    )
     row("Exec successes", lambda m: m["execution_successes"])
     row(
         "Exec failures",
@@ -245,19 +262,17 @@ def build_experiment_dashboard(ui):
         history = lanes[index] if index < len(lanes) else []
         running = next(
             (key for key in reversed(history)
-             if statuses.get(key) == "running"),
+            if statuses.get(key) == "running"),
             None,
         )
 
         if running is not None:
-            repetition, condition = running
+            task_id, repetition, condition = running
             seconds = now - started.get(running, now)
             current = Text()
             current.append("● ", style=f"bold {BLUE}")
             current.append(f"{condition:<8}", style="bold")
-            current.append(
-                f" #{repetition} {fmt_time(seconds)}", style=MUTED,
-            )
+            current.append(f" #{repetition} {fmt_time(seconds)}", style=MUTED)
         else:
             current = Text("done" if finished else "idle", style=MUTED)
 
@@ -273,10 +288,10 @@ def build_experiment_dashboard(ui):
     if errors:
         left_parts.append(Text(""))
         limit = max(20, left_w - 16)
-        for (repetition, condition), message in list(errors.items())[-3:]:
+        for (task_id, repetition, condition), message in list(errors.items())[-3:]:
             style = (
                 "yellow"
-                if statuses.get((repetition, condition)) == "test_failed"
+                if statuses.get((task_id, repetition, condition)) == "test_failed"
                 else "red"
             )
             text = " ".join(str(message).split())
@@ -290,7 +305,15 @@ def build_experiment_dashboard(ui):
     left = Group(*left_parts)
 
     # ---- summary (right side, or below when the terminal is narrow) ----
-    summary = summarize_results(results)
+    summary = summarize_results(
+        results,
+        scheduled_runs={
+            condition: sum(
+                1 for job in jobs if job[2] == condition
+            )
+            for condition in CONDITIONS
+        },
+    )
     summary_box = build_summary_box(
         summary,
         ui["expected_per_condition"],
@@ -324,7 +347,9 @@ class DynamicDashboard:
     def __rich_console__(self, console, options):
         yield build_experiment_dashboard(self.ui)
 
-def summarize_results(results):
+
+def summarize_results(results, scheduled_runs=None):
+    """Summarize results while distinguishing valid from invalid observations."""
     summary = {}
 
     for condition in CONDITIONS:
@@ -334,46 +359,87 @@ def summarize_results(results):
         ]
 
         total = len(condition_results)
-
-        execution_successes = sum(
-            result.agent_success
-            for result in condition_results
+        scheduled = (
+            scheduled_runs.get(condition, total)
+            if isinstance(scheduled_runs, dict)
+            else scheduled_runs if scheduled_runs is not None
+            else total
         )
 
+        valid_results = [
+            result for result in condition_results
+            if getattr(result, "observation_valid", True)
+        ]
+
+        invalid_results = [
+            result for result in condition_results
+            if not getattr(result, "observation_valid", True)
+        ]
+
+        execution_successes = sum(
+            result.agent_success for result in condition_results
+        )
         execution_failures = total - execution_successes
 
         evaluated = [
             result for result in condition_results
             if result.agent_success
             and result.evaluation_passed is not None
+            and getattr(result, "observation_valid", True)
         ]
 
         evaluation_passed = sum(
-            result.evaluation_passed is True
-            for result in evaluated
+            result.evaluation_passed is True for result in evaluated
         )
-
         evaluation_failed = len(evaluated) - evaluation_passed
-
         end_to_end_successes = evaluation_passed
+
+        valid_successes = sum(
+            result.agent_success and result.evaluation_passed is True
+            for result in valid_results
+        )
 
         token_values = [
             result.agent_result.total_tokens
             for result in condition_results
-            if result.agent_result.total_tokens is not None
+            if getattr(result.agent_result, "total_tokens", None) is not None
         ]
 
         failure_categories = {}
+        invalid_observation_categories = {}
+        evaluation_failure_categories = {}
 
         for result in condition_results:
-            category = getattr(result.agent_result, "failure_category", None)
+            category = getattr(
+                result.agent_result, "failure_category", None
+            )
+            evaluation_category = getattr(
+                result, "evaluation_failure_category", None
+            )
 
             if category:
                 failure_categories[category] = (
                     failure_categories.get(category, 0) + 1
                 )
 
+            if evaluation_category:
+                evaluation_failure_categories[evaluation_category] = (
+                    evaluation_failure_categories.get(evaluation_category, 0) + 1
+                )
+
+            if not getattr(result, "observation_valid", True):
+                invalid_category = (
+                    category or evaluation_category or "unknown"
+                )
+                invalid_observation_categories[invalid_category] = (
+                    invalid_observation_categories.get(invalid_category, 0) + 1
+                )
+
+        invalid_count = len(invalid_results) + max(0, scheduled - total)
+        valid_count = len(valid_results)
+
         summary[condition] = {
+            # Legacy fields: retained for compatibility.
             "total_runs": total,
             "execution_successes": execution_successes,
             "execution_failures": execution_failures,
@@ -384,8 +450,7 @@ def summarize_results(results):
             "evaluation_passed_runs": evaluation_passed,
             "evaluation_failed_runs": evaluation_failed,
             "evaluation_pass_rate": (
-                evaluation_passed / len(evaluated)
-                if evaluated else None
+                evaluation_passed / len(evaluated) if evaluated else None
             ),
             "end_to_end_successes": end_to_end_successes,
             "end_to_end_success_rate": (
@@ -402,41 +467,79 @@ def summarize_results(results):
                 sum(token_values) / len(token_values)
                 if token_values else None
             ),
+
+            # New observation-quality fields.
+            "scheduled_runs": scheduled,
+            "valid_observations": valid_count,
+            "invalid_observations": invalid_count,
+            "observation_coverage": (
+                valid_count / scheduled if scheduled else None
+            ),
+            "valid_observation_pass_rate": (
+                valid_successes / valid_count if valid_count else None
+            ),
+            "invalid_observation_categories": invalid_observation_categories,
+            "evaluation_failure_categories": evaluation_failure_categories,
         }
 
     return summary
 
 
+
+
 # ------------------------------------------------------------
-# Experiment
+# Experiment scheduling
 # ------------------------------------------------------------
 
-def run_experiment(
-    task: BenchmarkTask,
+def _run_experiment_tasks(
+    tasks,
     adapter,
-    provider: str,
-    skill_file: Path,
-    control_file: Path,
-    repetitions: int = 5,
-    parallel: int = 1,
-    runs_dir: Path | None = None,
-    seed: int = 42,
+    provider,
+    skill_file,
+    control_file,
+    repetitions=5,
+    parallel=1,
+    runs_dir=None,
+    seed=42,
     adapter_factory=None,
-    provider_limits: dict[str, int] | None = None,
-):
+    provider_limits=None,
+    max_runs: int | None = None,
+    experiment_type="single",):
+    if not tasks:
+        raise ValueError("At least one task is required")
+
     if repetitions < 1:
         raise ValueError("Repetitions must be at least 1")
 
     if parallel < 1:
         raise ValueError("Parallel must be at least 1")
 
+    if max_runs is not None:
+        if (
+            not isinstance(max_runs, int)
+            or isinstance(max_runs, bool)
+            or max_runs < 1
+        ):
+            raise ValueError("max_runs must be a positive integer")
+
+        required_runs = len(tasks) * repetitions * len(CONDITIONS)
+        if required_runs > max_runs:
+            raise ValueError(
+                f"Experiment requires {required_runs} runs, "
+                f"exceeding max_runs={max_runs}"
+            )
 
     provider_limits = provider_limits or {}
 
     for provider_name, limit in provider_limits.items():
-        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or limit < 1
+        ):
             raise ValueError(
-                f"Provider limit for '{provider_name}' must be a positive integer"
+                f"Provider limit for '{provider_name}' "
+                "must be a positive integer"
             )
 
     provider_limit = provider_limits.get(provider, parallel)
@@ -455,13 +558,8 @@ def run_experiment(
             f"Control file not found: {control_file}"
         )
 
-    skill_hash = hashlib.sha256(
-        skill_file.read_bytes()
-    ).hexdigest()
-
-    control_hash = hashlib.sha256(
-        control_file.read_bytes()
-    ).hexdigest()
+    skill_hash = hashlib.sha256(skill_file.read_bytes()).hexdigest()
+    control_hash = hashlib.sha256(control_file.read_bytes()).hexdigest()
 
     experiment_id = uuid.uuid4().hex
 
@@ -474,15 +572,27 @@ def run_experiment(
     experiment_directory = (
         Path(runs_dir).resolve() / "experiments" / experiment_id
     )
-
     experiment_directory.mkdir(parents=True, exist_ok=True)
 
     manifest_file = experiment_directory / "experiment_manifest.json"
 
+    task_hashes = {
+        task.id: task_hash
+        for task, task_hash in tasks
+    }
+
     manifest = {
         "experiment_id": experiment_id,
+        "experiment_type": experiment_type,
         "status": "running",
-        "task_id": task.id,
+        "task_id": tasks[0][0].id if experiment_type == "single" else None,
+        "tasks": [
+            {
+                "task_id": task.id,
+                "sha256": task_hash,
+            }
+            for task, task_hash in tasks
+        ],
         "provider": provider,
         "model": adapter.model,
         "repetitions": repetitions,
@@ -496,50 +606,57 @@ def run_experiment(
             "file": str(control_file),
             "sha256": control_hash,
         },
+        "max_runs": max_runs,
         "execution_order": [],
     }
 
-    manifest_file.write_text(
-        json.dumps(manifest, indent=2),
-        encoding="utf-8",
-    )
+    def save_manifest():
+        manifest_file.write_text(
+            json.dumps(manifest, indent=2),
+            encoding="utf-8",
+        )
 
-    results = []
-    execution_order = []
+    save_manifest()
 
     rng = random.Random(seed)
     jobs = []
 
-    for repetition in range(1, repetitions + 1):
-        conditions = list(CONDITIONS)
-        rng.shuffle(conditions)
+    for task, _ in tasks:
+        for repetition in range(1, repetitions + 1):
+            conditions = list(CONDITIONS)
+            rng.shuffle(conditions)
 
-        for condition in conditions:
-            context_file = None
+            for condition in conditions:
+                context_file = None
 
-            if condition == "skill":
-                context_file = skill_file
-            elif condition == "control":
-                context_file = control_file
+                if condition == "skill":
+                    context_file = skill_file
+                elif condition == "control":
+                    context_file = control_file
 
-            jobs.append((repetition, condition, context_file))
+                jobs.append(
+                    (task, repetition, condition, context_file)
+                )
 
     console = Console()
     started_at = monotonic()
 
-    # Shared state for the live dashboard (all access goes through the lock).
     ui = {
         "lock": threading.Lock(),
         "console": console,
-        "task_id": task.id,
+        "task_id": (
+            tasks[0][0].id
+            if experiment_type == "single"
+            else f"suite · {len(tasks)} tasks"
+        ),
         "provider": provider,
         "model": adapter.model,
         "jobs": jobs,
         "parallel": parallel,
-        "expected_per_condition": repetitions,
+        "expected_per_condition": len(tasks) * repetitions,
         "statuses": {
-            (repetition, condition): "queued"
-            for repetition, condition, _ in jobs
+            (task.id, repetition, condition): "queued"
+            for task, repetition, condition, _ in jobs
         },
         "errors": {},
         "started": {},
@@ -554,6 +671,7 @@ def run_experiment(
     errors = ui["errors"]
     results_by_job = ui["results_by_job"]
     lane_of = {}
+    infrastructure_errors = []
 
     def claim_lane():
         name = threading.current_thread().name
@@ -573,11 +691,11 @@ def run_experiment(
             else:
                 worker_adapters.adapter = adapter_factory()
 
-        return worker_adapters.adapter    
+        return worker_adapters.adapter
 
     def execute_job(job):
-        repetition, condition, context_file = job
-        key = (repetition, condition)
+        task, repetition, condition, context_file = job
+        key = (task.id, repetition, condition)
         lane = claim_lane()
 
         with ui["lock"]:
@@ -601,109 +719,153 @@ def run_experiment(
             console=console,
             refresh_per_second=8,
         ):
-            try:
-                with ThreadPoolExecutor(
-                    max_workers=parallel,
-                    thread_name_prefix="tameshi-worker",
-                ) as executor:
-                    future_to_job = {
-                        executor.submit(execute_job, job): job
-                        for job in jobs
-                    }
+            with ThreadPoolExecutor(
+                max_workers=parallel,
+                thread_name_prefix="tameshi-worker",
+            ) as executor:
+                future_to_job = {
+                    executor.submit(execute_job, job): job
+                    for job in jobs
+                }
 
-                    for future in as_completed(future_to_job):
-                        job = future_to_job[future]
-                        repetition, condition, _ = job
-                        key = (repetition, condition)
+                for future in as_completed(future_to_job):
+                    task, repetition, condition, _ = future_to_job[future]
+                    key = (task.id, repetition, condition)
 
-                        try:
-                            result = future.result()
-                        except Exception as error:
-                            with ui["lock"]:
-                                statuses[key] = "failed"
-                                errors[key] = (
-                                    f"{type(error).__name__}: {error}"
-                                )
-                            continue
+                    try:
+                        result = future.result()
+                    except Exception as error:
+                        message = f"{type(error).__name__}: {error}"
+                        category = "unexpected_runner_exception"
 
                         with ui["lock"]:
-                            results_by_job[key] = result
+                            statuses[key] = "failed"
+                            errors[key] = message
+                            infrastructure_errors.append({
+                                "task_id": task.id,
+                                "repetition": repetition,
+                                "condition": condition,
+                                "error": message,
+                                "failure_category": "unexpected_runner_exception",
+                                "observation_valid": False,
+                            })
 
-                            if not result.agent_success:
-                                statuses[key] = "failed"
-                                errors[key] = (
-                                    getattr(
-                                        result.agent_result,
-                                        "failure_category",
-                                        None,
-                                    )
-                                    or result.agent_result.error
-                                    or "Agent execution failed"
+                        continue
+
+                    with ui["lock"]:
+                        results_by_job[key] = result
+
+                        if not result.agent_success:
+                            statuses[key] = "failed"
+                            errors[key] = (
+                                getattr(
+                                    result.agent_result,
+                                    "failure_category",
+                                    None,
                                 )
-                            elif result.evaluation_passed is True:
-                                statuses[key] = "passed"
-                            elif result.evaluation_passed is False:
-                                statuses[key] = "test_failed"
-                                errors[key] = (
-                                    result.evaluation_error
-                                    or "Evaluation tests failed"
-                                )
-                            else:
-                                statuses[key] = "completed"
+                                or result.agent_result.error
+                                or "Agent execution failed"
+                            )
+                        elif result.evaluation_passed is True:
+                            statuses[key] = "passed"
+                        elif result.evaluation_passed is False:
+                            statuses[key] = "test_failed"
+                            errors[key] = (
+                                getattr(result, "evaluation_error", None)
+                                or "Evaluation tests failed"
+                            )
+                        else:
+                            statuses[key] = "completed"
 
-                ui["finished"] = "completed"
+                fatal_errors = [
+                    {
+                        "task_id": task_id,
+                        "repetition": repetition,
+                        "condition": condition,
+                        "failure_category": getattr(
+                            result.agent_result,
+                            "failure_category",
+                            None,
+                        ),
+                    }
+                    for (task_id, repetition, condition), result
+                    in results_by_job.items()
+                    if getattr(result, "fatal_error", False)
+                ]
 
-            except BaseException:
-                ui["finished"] = "failed"
-                raise
+                experiment_failed = bool(
+                    infrastructure_errors or fatal_errors
+                )
 
-            finally:
-                ui["ended_at"] = monotonic()
+                ui["finished"] = (
+                    "failed" if experiment_failed else "completed"
+                )
 
-        results = [
-            results_by_job[(repetition, condition)]
-            for repetition, condition, _ in jobs
-        ]
+    finally:
+        ui["ended_at"] = monotonic()
 
-        for (repetition, condition, _), result in zip(jobs, results):
+
+    results = [
+        results_by_job[(task.id, repetition, condition)]
+        for task, repetition, condition, _ in jobs
+        if (task.id, repetition, condition) in results_by_job
+    ]
+
+    execution_order = []
+
+    for task, repetition, condition, _ in jobs:
+        key = (task.id, repetition, condition)
+        result = results_by_job.get(key)
+
+        if result is not None:
             execution_order.append({
+                "task_id": task.id,
                 "trial": repetition,
                 "condition": condition,
                 "run_id": result.run_id,
             })
 
-    except BaseException as error:
-        manifest["status"] = "failed"
-        manifest["execution_order"] = execution_order
-        manifest["error"] = {
-            "type": type(error).__name__,
-            "message": str(error),
-        }
-
-        try:
-            manifest_file.write_text(
-                json.dumps(manifest, indent=2),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
-
-        raise
-
-    manifest["status"] = "completed"
-    manifest["execution_order"] = execution_order
-
-    manifest_file.write_text(
-        json.dumps(manifest, indent=2),
-        encoding="utf-8",
+    summary = summarize_results(
+        results,
+        scheduled_runs=len(tasks) * repetitions,
     )
 
-    summary = summarize_results(results)
+    for error in infrastructure_errors:
+        condition = error["condition"]
+        category = error["failure_category"]
+
+        categories = summary[condition]["invalid_observation_categories"]
+        categories[category] = categories.get(category, 0) + 1
+
+    per_task = {}
+
+    for task, _ in tasks:
+        task_results = [
+            result
+            for (task_id, _, _), result in results_by_job.items()
+            if task_id == task.id
+        ]
+        per_task[task.id] = summarize_results(
+            task_results,
+            scheduled_runs=repetitions,
+        )
+
+    for error in infrastructure_errors:
+        task_id = error["task_id"]
+        condition = error["condition"]
+        category = error["failure_category"]
+
+        if task_id not in per_task:
+            continue
+
+        categories = per_task[task_id][condition]["invalid_observation_categories"]
+        categories[category] = categories.get(category, 0) + 1
 
     experiment_record = {
         "experiment_id": experiment_id,
+        "experiment_type": experiment_type,
+        "status": "failed" if experiment_failed else "completed",
         "manifest_file": str(manifest_file),
-        "task_id": task.id,
         "provider": provider,
         "model": adapter.model,
         "repetitions": repetitions,
@@ -715,29 +877,137 @@ def run_experiment(
         "runs": [
             {
                 "run_id": result.run_id,
+                "task_id": task_id,
                 "condition": result.condition,
                 "agent_success": result.agent_success,
                 "evaluation_passed": result.evaluation_passed,
                 "result_file": str(result.result_file),
                 "failure_category": getattr(
-                    result.agent_result,
-                    "failure_category",
-                    None,
+                    result.agent_result, "failure_category", None
                 ),
+                "observation_valid": getattr(
+                    result, "observation_valid", True
+                ),
+                "failure_stage": getattr(
+                    result, "failure_stage", None
+                ),
+                "evaluation_failure_category": getattr(
+                    result, "evaluation_failure_category", None
+                ),
+                "fatal_error": getattr(result, "fatal_error", False),
                 "end_to_end_success": (
                     result.agent_success
                     and result.evaluation_passed is True
                 ),
             }
-            for result in results
+            for (task_id, repetition, condition), result
+            in results_by_job.items()
         ],
+        "infrastructure_errors": infrastructure_errors,
+        "fatal_errors": fatal_errors,
     }
 
-    experiment_file = experiment_directory / "experiment.json"
+    if experiment_type == "single":
+        experiment_record["task_id"] = tasks[0][0].id
+    else:
+        experiment_record["tasks"] = [
+            {
+                "task_id": task.id,
+                "sha256": task_hash,
+                "summary": per_task[task.id],
+            }
+            for task, task_hash in tasks
+        ]
 
+    manifest["status"] = experiment_record["status"]
+    manifest["execution_order"] = execution_order
+    manifest["infrastructure_errors"] = infrastructure_errors
+    manifest["fatal_errors"] = fatal_errors
+    save_manifest()
+
+    experiment_file = experiment_directory / "experiment.json"
     experiment_file.write_text(
         json.dumps(experiment_record, indent=2),
         encoding="utf-8",
     )
 
+    if experiment_failed:
+        raise ExperimentFailedError(
+            "Experiment encountered fatal or unexpected worker errors. "
+            f"Partial results were saved to {experiment_file}"
+        )
+
     return experiment_record
+
+
+def run_experiment(
+    task: BenchmarkTask,
+    adapter,
+    provider: str,
+    skill_file: Path,
+    control_file: Path,
+    repetitions: int = 5,
+    parallel: int = 1,
+    runs_dir: Path | None = None,
+    seed: int = 42,
+    adapter_factory=None,
+    provider_limits: dict[str, int] | None = None,
+    max_runs: int | None = None,
+):
+    return _run_experiment_tasks(
+        tasks=[(task, None)],
+        adapter=adapter,
+        provider=provider,
+        skill_file=skill_file,
+        control_file=control_file,
+        repetitions=repetitions,
+        parallel=parallel,
+        runs_dir=runs_dir,
+        seed=seed,
+        adapter_factory=adapter_factory,
+        provider_limits=provider_limits,
+        experiment_type="single",
+        max_runs=max_runs
+    )
+
+
+def run_suite_experiment(
+    tasks,
+    adapter,
+    provider: str,
+    skill_file: Path,
+    control_file: Path,
+    repetitions: int = 5,
+    parallel: int = 1,
+    runs_dir: Path | None = None,
+    seed: int = 42,
+    adapter_factory=None,
+    provider_limits: dict[str, int] | None = None,
+    max_runs: int | None = None,
+):
+    """Run a multi-task experiment using the shared experiment scheduler."""
+    normalized_tasks = []
+
+    for item in tasks:
+        if hasattr(item, "task") and hasattr(item, "sha256"):
+            normalized_tasks.append((item.task, item.sha256))
+        else:
+            raise TypeError(
+                "Suite tasks must be SuiteTask objects returned by load_suite()"
+            )
+
+    return _run_experiment_tasks(
+        tasks=normalized_tasks,
+        adapter=adapter,
+        provider=provider,
+        skill_file=skill_file,
+        control_file=control_file,
+        repetitions=repetitions,
+        parallel=parallel,
+        runs_dir=runs_dir,
+        seed=seed,
+        adapter_factory=adapter_factory,
+        provider_limits=provider_limits,
+        max_runs=max_runs,
+        experiment_type="suite",
+    )

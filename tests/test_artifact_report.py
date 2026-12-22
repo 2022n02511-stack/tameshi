@@ -2,7 +2,8 @@
 import json
 
 import pytest
-
+from io import StringIO
+from rich.console import Console
 from skilltest.artifact_report import (
     find_experiment,
     find_run,
@@ -18,9 +19,15 @@ from skilltest.artifact_report import (
     build_prompt,
     build_tool_calls,
     display_experiment_artifacts,
+    build_experiment_overview,
+    build_task_summary,
 )
 
-
+def render_table(table):
+    output = StringIO()
+    console = Console(file=output, width=160, force_terminal=False)
+    console.print(table)
+    return output.getvalue()
 
 def test_find_experiment_rejects_path_traversal(tmp_path):
     runs_dir = tmp_path / "runs"
@@ -209,3 +216,79 @@ def test_display_experiment_rejects_manifest_symlink_escape(
     display_experiment_artifacts(runs_dir, "exp-1")
 
     assert outside.resolve() not in loaded_paths
+
+def test_build_experiment_overview_for_suite():
+    table = build_experiment_overview(
+        {
+            "experiment_id": "suite-1",
+            "experiment_type": "suite",
+            "tasks": [
+                {"task_id": "hello"},
+                {"task_id": "calculator"},
+            ],
+            "provider": "groq",
+            "model": "test-model",
+        },
+        {"status": "completed"},
+    )
+
+    output = render_table(table)
+
+    assert "Suite" in output
+    assert "Task Count" in output
+    assert "2" in output
+    assert "hello" not in output
+
+
+def test_build_task_summary_displays_condition_metrics():
+    table = build_task_summary({
+        "tasks": [
+            {
+                "task_id": "hello_world",
+                "summary": {
+                    "baseline": {
+                        "scheduled_runs": 5,
+                        "valid_observations": 4,
+                        "invalid_observations": 1,
+                        "observation_coverage": 0.8,
+                        "valid_observation_pass_rate": 0.75,
+                    },
+                    "skill": {
+                        "scheduled_runs": 5,
+                        "valid_observations": 5,
+                        "invalid_observations": 0,
+                        "observation_coverage": 1.0,
+                        "valid_observation_pass_rate": 0.8,
+                    },
+                    "control": {
+                        "scheduled_runs": 5,
+                        "valid_observations": 5,
+                        "invalid_observations": 0,
+                        "observation_coverage": 1.0,
+                        "valid_observation_pass_rate": 0.6,
+                    },
+                },
+            }
+        ],
+    })
+
+    output = render_table(table)
+
+    assert "hello_world" in output
+    assert "Baseline" in output
+    assert "Skill" in output
+    assert "Control" in output
+    assert "80.0%" in output
+    assert "75.0%" in output
+
+
+def test_build_task_summary_handles_malformed_data():
+    table = build_task_summary({
+        "tasks": [
+            None,
+            {"task_id": "bad", "summary": "invalid"},
+            {"task_id": "empty", "summary": {}},
+        ],
+    })
+
+    assert table is not None

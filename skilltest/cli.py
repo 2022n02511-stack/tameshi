@@ -3,8 +3,12 @@ import argparse
 from skilltest.tool_registry import TOOL_DEFINITIONS
 from skilltest.terminal_ui import display_startup
 from skilltest.runner import run_task
-from skilltest.experiment import run_experiment
+from skilltest.experiment import (
+    run_experiment,
+    run_suite_experiment,
+)
 from skilltest.task_loader import load_task
+from skilltest.suite_loader import load_suite
 from skilltest.adapters.groq import GroqAdapter
 from skilltest.adapters.gemini import GeminiAdapter
 from skilltest.adapters.openai import OpenAIAdapter
@@ -44,6 +48,7 @@ from rich.console import Console
 from skilltest.comparison_report import export_comparison_csv
 from skilltest.cli_errors import handle_cli_exception
 import sys
+from pathlib import Path
 
 def non_negative_int(value):
     try:
@@ -91,8 +96,14 @@ def _main():
 
     parser.add_argument(
         "--task",
-        default=str(get_default_task_dir()),
+        default=None,
         help="Built-in task name (e.g. hello_world) or path to a task directory",
+    )
+
+    parser.add_argument(
+        "--suite",
+        default=None,
+        help="Path to a directory containing multiple benchmark tasks",
     )
 
     parser.add_argument(
@@ -156,6 +167,13 @@ def _main():
         type=int,
         default=1,
         help="Maximum concurrent runs in an experiment (default: 1)",
+    )
+
+    parser.add_argument(
+        "--max-runs",
+        type=int,
+        default=None,
+        help="Maximum total scheduled runs in an experiment",
     )
 
     parser.add_argument(
@@ -523,6 +541,12 @@ def _main():
             "Artifact reports cannot be combined with benchmark commands"
         )
 
+    if args.task and args.suite:
+        parser.error("--task and --suite cannot be used together")
+
+    if args.suite and not args.experiment:
+        parser.error("--suite requires --experiment")    
+
     if args.experiment and args.list_models:
         parser.error(
             "--experiment cannot be combined with --list-models"
@@ -539,7 +563,7 @@ def _main():
             parser.error("--skill is required with --experiment")
 
         if not args.control:
-            parser.error("--control is required with --experiment")
+            parser.error("--control is required with --experiment") 
 
         try:
             args.skill = resolve_skill_path(args.skill)
@@ -551,6 +575,12 @@ def _main():
             parser.error("--repetitions must be at least 1")
         if args.parallel < 1:
             parser.error("--parallel must be at least 1")
+        
+        if args.max_runs is not None and args.max_runs < 1:
+            parser.error("--max-runs must be at least 1")
+
+        if args.max_runs is not None and not args.experiment:
+            parser.error("--max-runs requires --experiment")       
         if args.provider_limit is not None and args.provider_limit < 1:
             parser.error("--provider-limit must be at least 1")
 
@@ -678,13 +708,25 @@ def _main():
 
         return
 
-    # Resolve and load the benchmark task before provider initialization.
-    try:
-        args.task = resolve_task_path(args.task)
-    except FileNotFoundError as exc:
-        parser.error(str(exc))
+    # Resolve and load benchmark task(s) before provider initialization.
+    task = None
+    suite_tasks = None
 
-    task = load_task(args.task)
+    if args.suite:
+        try:
+            suite_tasks = load_suite(args.suite)
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            parser.error(str(exc))
+
+    else:
+        task_path = args.task or str(get_default_task_dir())
+
+        try:
+            task_path = resolve_task_path(task_path)
+        except FileNotFoundError as exc:
+            parser.error(str(exc))
+
+        task = load_task(task_path)
 
     adapter = create_adapter()
 
@@ -706,7 +748,11 @@ def _main():
     if not welcome_marker.exists():
         display_startup(
             version=get_version(),
-            task_id=task.id,
+            task_id=(
+                f"suite: {Path(args.suite).name}"
+                if suite_tasks is not None
+                else task.id
+            ),
             tool_count=len(TOOL_DEFINITIONS),
         )
 
@@ -715,28 +761,50 @@ def _main():
 
     console = Console()
 
-    console.print(f"[bold #4C8DFF]Task:[/] [bold]{task.id}[/]")
+    if suite_tasks is not None:
+        console.print(
+            f"[bold #4C8DFF]Suite:[/] "
+            f"[bold]{Path(args.suite).name}[/]"
+        )
+        console.print(
+            f"[bold #4C8DFF]Tasks:[/] {len(suite_tasks)}"
+        )
+    else:
+        console.print(
+            f"[bold #4C8DFF]Task:[/] [bold]{task.id}[/]"
+        )
     console.print(f"[bold #4C8DFF]Provider:[/] {args.provider}")
     console.print(f"[bold #4C8DFF]Model:[/] {adapter.model}")
 
-    # Experiment mode.
+       # Experiment mode.
     if args.experiment:
-        run_experiment(
-            task=task,
-            adapter=adapter,
-            provider=args.provider,
-            skill_file=args.skill,
-            control_file=args.control,
-            repetitions=args.repetitions,
-            parallel=args.parallel,
-            runs_dir=args.runs_dir,
-            adapter_factory=create_adapter,
-            provider_limits=(
+        experiment_kwargs = {
+            "adapter": adapter,
+            "provider": args.provider,
+            "skill_file": args.skill,
+            "control_file": args.control,
+            "repetitions": args.repetitions,
+            "parallel": args.parallel,
+            "runs_dir": args.runs_dir,
+            "adapter_factory": create_adapter,
+            "provider_limits": (
                 {args.provider: args.provider_limit}
                 if args.provider_limit is not None
                 else None
             ),
-        )
+            "max_runs": args.max_runs,
+        }
+
+        if suite_tasks is not None:
+            run_suite_experiment(
+                tasks=suite_tasks,
+                **experiment_kwargs,
+            )
+        else:
+            run_experiment(
+                task=task,
+                **experiment_kwargs,
+            )
 
         return
 

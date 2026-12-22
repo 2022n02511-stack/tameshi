@@ -414,6 +414,64 @@ def export_individual_csv_report(
 
     return output_path
 
+def _task_summary_lines(tasks, indent="  "):
+    """Format per-task, per-condition observation metrics."""
+    if not isinstance(tasks, list) or not tasks:
+        return []
+
+    valid_tasks = [
+        task
+        for task in tasks
+        if isinstance(task, dict)
+        and isinstance(task.get("summary"), dict)
+    ]
+
+    if not valid_tasks:
+        return []
+
+    lines = [
+        f"{indent}Task | Condition | Scheduled | Valid | Invalid | Coverage | Pass rate"
+    ]
+
+    for task in valid_tasks:
+        if not isinstance(task, dict):
+            continue
+
+        task_id = task.get("task_id", "Unknown")
+        summary = task.get("summary")
+
+        if not isinstance(summary, dict):
+            continue
+
+        for condition in ("baseline", "skill", "control"):
+            item = summary.get(condition)
+
+            if not isinstance(item, dict):
+                item = {}
+
+            coverage = item.get("observation_coverage")
+            pass_rate = item.get("valid_observation_pass_rate")
+
+            coverage_text = (
+                f"{coverage:.1%}"
+                if isinstance(coverage, (int, float))
+                else "N/A"
+            )
+            pass_rate_text = (
+                f"{pass_rate:.1%}"
+                if isinstance(pass_rate, (int, float))
+                else "N/A"
+            )
+
+            lines.append(
+                f"{indent}{task_id} | {condition} | "
+                f"{item.get('scheduled_runs', 0)} | "
+                f"{item.get('valid_observations', 0)} | "
+                f"{item.get('invalid_observations', 0)} | "
+                f"{coverage_text} | {pass_rate_text}"
+            )
+
+    return lines
 
 def build_individual_text_report(data):
     """Render one benchmark run or experiment as plain text."""
@@ -437,8 +495,18 @@ def build_individual_text_report(data):
         ])
 
         for key, value in summary.items():
-            if not key.startswith("_"):
+            if not key.startswith("_") and key != "tasks":
                 lines.append(f"{key}: {value}")
+
+        task_lines = _task_summary_lines(summary.get("tasks"))
+
+        if task_lines:
+            lines.extend([
+                "",
+                "TASK SUMMARIES",
+                "-" * 60,
+                *task_lines,
+            ])
 
         lines.append("")
         runs = data.get("runs", [])
@@ -784,6 +852,15 @@ def build_text_report(data):
             f"Runs: {experiment.get('run_count', 0)} | "
             f"Status: {experiment.get('status', 'Unknown')}"
         )
+
+        task_lines = _task_summary_lines(experiment.get("tasks"))
+
+        if task_lines:
+            lines.extend([
+                "",
+                "  TASK SUMMARIES",
+                *task_lines,
+            ])
 
     lines.extend([
         "",

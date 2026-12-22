@@ -204,9 +204,25 @@ def build_experiment_overview(experiment, manifest):
         ("Value", {"overflow": "fold"}),
     ])
 
+    tasks = experiment.get("tasks")
+    if not isinstance(tasks, list):
+        tasks = []
+
+    experiment_type = experiment.get("experiment_type")
+    if experiment_type not in {"single", "suite"}:
+        experiment_type = "suite" if tasks else "single"
+
     fields = [
         ("Experiment ID", experiment.get("experiment_id")),
-        ("Task", experiment.get("task_id")),
+        ("Experiment Type", experiment_type.capitalize()),
+    ]
+
+    if experiment_type == "suite":
+        fields.append(("Task Count", len(tasks)))
+    else:
+        fields.append(("Task", experiment.get("task_id")))
+
+    fields.extend([
         ("Provider", experiment.get("provider")),
         ("Model", experiment.get("model")),
         ("Status", manifest.get("status", "Unknown")),
@@ -214,7 +230,7 @@ def build_experiment_overview(experiment, manifest):
         ("Random seed", experiment.get("seed")),
         ("Skill file", experiment.get("skill_file")),
         ("Control file", experiment.get("control_file")),
-    ]
+    ])
 
     for key, value in fields:
         table.add_row(key, cell(value))
@@ -267,6 +283,57 @@ def build_condition_summary(experiment):
 
     return table
 
+def build_task_summary(experiment):
+    table = make_table([
+        ("Task", {"style": "bold", "overflow": "fold"}),
+        ("Condition", {}),
+        ("Scheduled", {"justify": "right"}),
+        ("Valid", {"justify": "right"}),
+        ("Invalid", {"justify": "right"}),
+        ("Coverage", {"justify": "right"}),
+        ("Pass rate", {"justify": "right"}),
+    ])
+
+    tasks = experiment.get("tasks", [])
+    if not isinstance(tasks, list):
+        tasks = []
+
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+
+        task_id = task.get("task_id", "Unknown")
+        summary = task.get("summary", {})
+        if not isinstance(summary, dict):
+            continue
+
+        for condition in ("baseline", "skill", "control"):
+            item = summary.get(condition, {})
+            if not isinstance(item, dict):
+                item = {}
+
+            coverage = item.get("observation_coverage")
+            pass_rate = item.get("valid_observation_pass_rate")
+
+            table.add_row(
+                cell(task_id),
+                condition.capitalize(),
+                str(item.get("scheduled_runs", 0)),
+                str(item.get("valid_observations", 0)),
+                str(item.get("invalid_observations", 0)),
+                (
+                    f"{coverage:.1%}"
+                    if isinstance(coverage, (int, float))
+                    else "N/A"
+                ),
+                (
+                    f"{pass_rate:.1%}"
+                    if isinstance(pass_rate, (int, float))
+                    else "N/A"
+                ),
+            )
+
+    return table
 
 # ------------------------------------------------------------
 # Artifact inventory
@@ -545,11 +612,22 @@ def display_experiment_artifacts(
     narrow = console.width < NARROW_WIDTH
     inner = console.width - 6  # outer border + padding
 
-    title = Text()
-    title.append(
-        str(experiment.get("task_id", "Unknown task")),
-        style="bold white",
+    tasks = experiment.get("tasks")
+    if not isinstance(tasks, list):
+        tasks = []
+
+    experiment_type = experiment.get("experiment_type")
+    if experiment_type not in {"single", "suite"}:
+        experiment_type = "suite" if tasks else "single"
+
+    display_name = (
+        f"Suite · {len(tasks)} tasks"
+        if experiment_type == "suite"
+        else str(experiment.get("task_id", "Unknown task"))
     )
+
+    title = Text()
+    title.append(display_name, style="bold white")
     title.append("   ")
     title.append_text(build_badge(provider.upper(), color))
     title.append(f"  {experiment.get('model', 'Unknown model')}")
@@ -560,7 +638,7 @@ def display_experiment_artifacts(
         style="dim",
     )
 
-    body = Group(
+    body_sections = [
         title,
         meta,
         Text(""),
@@ -576,11 +654,21 @@ def display_experiment_artifacts(
             inner,
         ),
         section("Condition summary", build_condition_summary(experiment)),
+    ]
+
+    if experiment_type == "suite":
+        body_sections.append(
+            section("Per-task summary", build_task_summary(experiment))
+        )
+
+    body_sections.append(
         section(
             "Artifact inventory",
             build_artifact_inventory(experiment_dir),
-        ),
+        )
     )
+
+    body = Group(*body_sections)
 
     console.print(
         Panel(

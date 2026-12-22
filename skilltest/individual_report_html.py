@@ -52,7 +52,42 @@ function agg(list) {
 }
 const ALL = agg(runs);
 const by = c => agg(runs.filter(r => r.condition === c));
+  function taskSummaryBlock(tasks) {
+  if (!Array.isArray(tasks)) return null;
 
+  const validTasks = tasks.filter(task =>
+    task && typeof task === "object" &&
+    task.summary && typeof task.summary === "object"
+  );
+
+  if (!validTasks.length) return null;
+
+  const pct = value =>
+    typeof value === "number" && Number.isFinite(value)
+      ? (value * 100).toFixed(1) + "%"
+      : NA;
+
+  return h("div", { class: "stack" }, validTasks.map(task => {
+    const summary = obj(task.summary);
+    const taskId = String(task.task_id ?? "unknown");
+
+    const metrics = ["baseline", "skill", "control"].map(condition => {
+      const item = obj(summary[condition]);
+
+      return [
+        condition,
+        `${item.valid_observations ?? 0} valid / ${item.scheduled_runs ?? 0} scheduled`,
+        `${item.invalid_observations ?? 0} invalid`,
+        `coverage ${pct(item.observation_coverage)} · pass ${pct(item.valid_observation_pass_rate)}`
+      ];
+    });
+
+    return h("div", { class: "stack" },
+      h("b", { text: taskId }),
+      rows(metrics)
+    );
+  }));
+}
 /* ---- run blocks, shared by the single-run page and expanded table rows ---- */
 function artifact(art, label) {
   if (!art || typeof art !== "object") return note(label + " not recorded.");
@@ -160,7 +195,16 @@ function buildRun() {
 
 /* ---- experiment ---- */
 function buildExperiment() {
-  if (!runs.length) return mount([h("div", { class: "summary", text: "No runs were recorded in this experiment." })], []);
+  if (!runs.length) {
+  const taskBlock = taskSummaryBlock(obj(data.summary).tasks);
+
+  return mount(
+    [h("div", { class: "summary", text: "No runs were recorded in this experiment." })],
+    taskBlock
+      ? [section("tasks", "Per-task summaries", "Observation coverage and pass rates for each task.", taskBlock)]
+      : []
+  );
+}
 
   const b = by("baseline"), s = by("skill");
   const line = h("div", { class: "summary" },
@@ -264,6 +308,8 @@ function buildExperiment() {
     ["tokens", fmtTok(ALL.tokens), `${fmtTok(ALL.input)} in \u00b7 ${fmtTok(ALL.output)} out`],
     ["avg time", fmtDur(ALL.avgDur), "per agent run"]])], [
     section("conditions", "Conditions", "Share of runs that executed and passed evaluation.", condRows),
+    section("tasks", "Per-task summaries", "Observation coverage and pass rates for each task.",
+      taskSummaryBlock(obj(data.summary).tasks) || note("No per-task summaries recorded.")),
     section("failures", "Failures", "Runs carrying a failure category.", fe.length ? rows(fe) : note("No categorized failures recorded.")),
     section("runs", "Runs", "Click a row for prompt, response, tool calls and evaluation.",
       h("div", { class: "toolbar" }, search, condSel, resSel, reset, count),

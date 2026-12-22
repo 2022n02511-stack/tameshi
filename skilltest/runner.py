@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from skilltest.adapters.base import AgentTask, AgentResult
 from skilltest.task_loader import BenchmarkTask
 from skilltest.paths import get_default_runs_dir
+from skilltest.adapters.errors import classify_common_error
 
 @dataclass
 class BenchmarkRunResult:
@@ -26,6 +27,10 @@ class BenchmarkRunResult:
     evaluation_error: str | None
     workspace: Path
     result_file: Path
+    observation_valid: bool = True
+    failure_stage: str | None = None
+    evaluation_failure_category: str | None = None
+    fatal_error: bool = False
 
 
 def agent_result_to_dict(result: AgentResult) -> dict:
@@ -50,6 +55,18 @@ def agent_result_to_dict(result: AgentResult) -> dict:
         ],
     }
 
+INFRASTRUCTURE_FAILURES = {
+    "timeout",
+    "rate_limit",
+    "connection_error",
+    "server_error",
+}
+
+FATAL_FAILURES = {
+    "authentication_error",
+    "configuration_error",
+    "provider_api_error",
+}
 
 def run_evaluator(
     task: BenchmarkTask,
@@ -212,14 +229,20 @@ def run_task(
         )
 
     except Exception as error:
+        category = classify_common_error(error)
+
         agent_result = AgentResult(
             response="",
             success=False,
             error=f"{type(error).__name__}: {error}",
-            failure_category="adapter_exception",
+            failure_category=category,
         )
 
-    # Only evaluate if agent execution succeeded.
+    observation_valid = True
+    failure_stage = None
+    evaluation_failure_category = None
+    fatal_error = False
+
     evaluation_skipped = not agent_result.success
 
     if evaluation_skipped:
@@ -227,10 +250,35 @@ def run_task(
         evaluation_output = ""
         evaluation_error = "Skipped because agent execution failed"
 
+        category = agent_result.failure_category
+        failure_stage = "agent"
+
+        if category in INFRASTRUCTURE_FAILURES:
+            observation_valid = False
+
+        elif category in FATAL_FAILURES:
+            observation_valid = False
+            fatal_error = True
+
     else:
         evaluation_passed, evaluation_output, evaluation_error = (
             run_evaluator(task, workspace)
         )
+
+        if evaluation_error is not None:
+            failure_stage = "evaluator"
+
+            if evaluation_error.startswith("Could not execute evaluator:"):
+                observation_valid = False
+                evaluation_failure_category = "evaluator_infrastructure_error"
+
+            elif evaluation_error.startswith("Evaluator timed out"):
+                # The evaluator ran but did not finish.
+                # Treat this as a valid failed task observation.
+                evaluation_failure_category = "evaluation_timeout"
+
+            else:
+                evaluation_failure_category = "evaluation_failed"
 
     result_file = run_directory / "result.json"
 
@@ -248,6 +296,10 @@ def run_task(
         evaluation_error=evaluation_error,
         workspace=workspace,
         result_file=result_file,
+        observation_valid=observation_valid,
+        failure_stage=failure_stage,
+        evaluation_failure_category=evaluation_failure_category,
+        fatal_error=fatal_error,
     )
 
     record = {
@@ -275,6 +327,10 @@ def run_task(
         "end_to_end_success": (
             agent_result.success and evaluation_passed is True
         ),
+        "observation_valid": observation_valid,
+        "failure_stage": failure_stage,
+        "evaluation_failure_category": evaluation_failure_category,
+        "fatal_error": fatal_error,
     }
 
     result_file.write_text(
