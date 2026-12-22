@@ -503,9 +503,8 @@ def _run_experiment_tasks(
     seed=42,
     adapter_factory=None,
     provider_limits=None,
-    max_runs=None,
-    experiment_type="single",
-):
+    max_runs: int | None = None,
+    experiment_type="single",):
     if not tasks:
         raise ValueError("At least one task is required")
 
@@ -953,6 +952,7 @@ def run_experiment(
     seed: int = 42,
     adapter_factory=None,
     provider_limits: dict[str, int] | None = None,
+    max_runs: int | None = None,
 ):
     return _run_experiment_tasks(
         tasks=[(task, None)],
@@ -967,6 +967,7 @@ def run_experiment(
         adapter_factory=adapter_factory,
         provider_limits=provider_limits,
         experiment_type="single",
+        max_runs=max_runs
     )
 
 
