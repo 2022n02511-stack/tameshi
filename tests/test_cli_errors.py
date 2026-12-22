@@ -1,5 +1,5 @@
 import pytest
-
+from skilltest.exceptions import ExperimentFailedError
 from skilltest.cli_errors import format_cli_error, handle_cli_exception
 
 
@@ -52,3 +52,36 @@ def test_handle_cli_exception_with_debug(capsys):
     assert result == 1
     assert "Traceback" in captured.err
     assert "RuntimeError: debug details" in captured.err
+
+def test_experiment_failed_error_shows_saved_artifact_path(tmp_path):
+    experiment_file = tmp_path / "experiment.json"
+
+    error = ExperimentFailedError(
+        "Experiment encountered fatal or unexpected worker errors. "
+        f"Partial results were saved to {experiment_file}"
+    )
+
+    message = format_cli_error(error)
+
+    assert "Experiment encountered fatal" in message
+    assert str(experiment_file) in message
+    assert "unexpected error occurred" not in message.lower()
+
+
+def test_experiment_failed_error_keeps_nonzero_exit_code(
+    tmp_path,
+    capsys,
+):
+    experiment_file = tmp_path / "experiment.json"
+
+    error = ExperimentFailedError(
+        f"Experiment failed. Partial results saved to {experiment_file}"
+    )
+
+    result = handle_cli_exception(error, command="tameshi")
+
+    captured = capsys.readouterr()
+
+    assert result == 1
+    assert str(experiment_file) in captured.err
+    assert "Traceback" not in captured.err

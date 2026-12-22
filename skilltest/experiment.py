@@ -14,7 +14,7 @@ from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
-
+from skilltest.exceptions import ExperimentFailedError
 from skilltest.paths import get_default_runs_dir
 from skilltest.runner import run_task
 from skilltest.task_loader import BenchmarkTask
@@ -932,7 +932,7 @@ def _run_experiment_tasks(
     )
 
     if experiment_failed:
-        raise RuntimeError(
+        raise ExperimentFailedError(
             "Experiment encountered fatal or unexpected worker errors. "
             f"Partial results were saved to {experiment_file}"
         )

@@ -2138,3 +2138,130 @@ def test_archive_html_handles_malformed_runs(tmp_path, monkeypatch):
     assert "const arts = obj(item.artifacts);" in content
     assert "obj(arts.manifest).status" in content      # was "obj(arts[k]).status"
     assert "obj(arts.experiment).status" in content
+
+def test_task_summary_lines_include_observation_metrics():
+    lines = exporter._task_summary_lines([
+        {
+            "task_id": "hello_world",
+            "summary": {
+                "baseline": {
+                    "scheduled_runs": 3,
+                    "valid_observations": 2,
+                    "invalid_observations": 1,
+                    "observation_coverage": 2 / 3,
+                    "valid_observation_pass_rate": 0.5,
+                }
+            },
+        }
+    ])
+
+    assert any("hello_world | baseline | 3 | 2 | 1" in line for line in lines)
+    assert any("66.7%" in line and "50.0%" in line for line in lines)
+
+
+def test_task_summary_lines_handles_malformed_data():
+    assert exporter._task_summary_lines(None) == []
+    assert exporter._task_summary_lines([None, {"task_id": "bad"}]) == []
+
+def test_discover_archive_preserves_suite_metadata(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "suite-1"
+    experiment_dir.mkdir(parents=True)
+
+    tasks = [
+        {
+            "task_id": "buggy_calculator",
+            "sha256": "hash-1",
+            "summary": {
+                "baseline": {"scheduled_runs": 1},
+                "skill": {"scheduled_runs": 1},
+                "control": {"scheduled_runs": 1},
+            },
+        },
+        {
+            "task_id": "buggy_transaction_processor",
+            "sha256": "hash-2",
+            "summary": {
+                "baseline": {"scheduled_runs": 1},
+                "skill": {"scheduled_runs": 1},
+                "control": {"scheduled_runs": 1},
+            },
+        },
+        {
+            "task_id": "hello_world",
+            "sha256": "hash-3",
+            "summary": {
+                "baseline": {"scheduled_runs": 1},
+                "skill": {"scheduled_runs": 1},
+                "control": {"scheduled_runs": 1},
+            },
+        },
+    ]
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "suite-1",
+            "experiment_type": "suite",
+            "task_id": None,
+            "provider": "groq",
+            "model": "openai/gpt-oss-20b",
+            "repetitions": 1,
+            "tasks": tasks,
+            "runs": [],
+        })
+    )
+
+    (experiment_dir / "experiment_manifest.json").write_text(
+        json.dumps({"status": "completed"})
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    discovered = next(
+        item for item in archive["experiments"]
+        if item["id"] == "suite-1"
+    )
+
+    assert discovered["experiment_type"] == "suite"
+    assert len(discovered["tasks"]) == 3
+    assert [
+        task["task_id"] for task in discovered["tasks"]
+    ] == [
+        "buggy_calculator",
+        "buggy_transaction_processor",
+        "hello_world",
+    ]
+
+    assert (
+        discovered["tasks"][0]["summary"]["skill"]["scheduled_runs"]
+        == 1
+    )
+
+def test_discover_archive_defaults_legacy_experiment_to_single(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "legacy-1"
+    experiment_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "legacy-1",
+            "task_id": "hello_world",
+            "provider": "groq",
+            "model": "openai/gpt-oss-20b",
+            "repetitions": 1,
+            "runs": [],
+        })
+    )
+
+    (experiment_dir / "experiment_manifest.json").write_text(
+        json.dumps({"status": "completed"})
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    discovered = next(
+        item for item in archive["experiments"]
+        if item["id"] == "legacy-1"
+    )
+
+    assert discovered["experiment_type"] == "single"
+    assert discovered["tasks"] == []
+    assert discovered["task"] == "hello_world"

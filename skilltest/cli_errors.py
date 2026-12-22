@@ -1,7 +1,7 @@
 """Shared user-facing error handling for Tameshi command-line tools."""
 
 import traceback
-
+from skilltest.exceptions import ExperimentFailedError
 from skilltest.adapters.errors import (
     classify_common_error,
     safe_error_message,
@@ -19,6 +19,10 @@ EXPECTED_ERRORS = (
 
 def format_cli_error(error):
     """Return a safe, readable CLI error message."""
+
+    if isinstance(error, ExperimentFailedError):
+        return str(error)
+
     category = classify_common_error(error)
 
     if category != "agent_error":

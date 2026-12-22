@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
+from skilltest.exceptions import ExperimentFailedError
 from skilltest.experiment import (
     CONDITIONS,
     run_experiment,
@@ -676,7 +676,7 @@ def test_fatal_provider_error_fails_experiment(
         fake_run_task,
     )
 
-    with pytest.raises(RuntimeError, match="fatal"):
+    with pytest.raises(ExperimentFailedError, match="fatal"):
         run_experiment(
             task=SimpleNamespace(id="hello_world"),
             adapter=SimpleNamespace(model="mock-model"),
