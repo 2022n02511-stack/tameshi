@@ -1,5 +1,5 @@
 import pytest
-
+import random
 from skilltest.statistical_comparison import (
     build_statistical_comparison,
 )
@@ -488,3 +488,140 @@ def test_pair_accounting_always_balances():
     assert sum(
         result["exclusions_by_reason"].values()
     ) == result["excluded_pairs"]
+
+def make_simulated_experiment(
+    rng,
+    *,
+    task_count=20,
+    repetitions=8,
+    probability_skill_only=0.20,
+    probability_control_only=0.05,
+):
+    """Generate paired outcomes with a known average treatment effect."""
+    tasks = [f"simulation-task-{i}" for i in range(task_count)]
+
+    experiment = {
+        "task_id": None,
+        "tasks": [{"task_id": task} for task in tasks],
+        "repetitions": repetitions,
+        "seed": 42,
+        "conditions": ["baseline", "skill", "control"],
+        "runs": [],
+        "execution_order": [],
+        "infrastructure_errors": [],
+    }
+
+    for task in tasks:
+        for repetition in range(1, repetitions + 1):
+            draw = rng.random()
+
+            if draw < probability_skill_only:
+                skill_success, control_success = True, False
+            elif draw < (
+                probability_skill_only + probability_control_only
+            ):
+                skill_success, control_success = False, True
+            else:
+                shared_success = rng.random() < 0.30
+                skill_success = shared_success
+                control_success = shared_success
+
+            outcomes = {
+                "baseline": control_success,
+                "skill": skill_success,
+                "control": control_success,
+            }
+
+            for condition, success in outcomes.items():
+                run_id = f"{task}-{repetition}-{condition}"
+
+                experiment["runs"].append({
+                    "run_id": run_id,
+                    "task_id": task,
+                    "repetition": repetition,
+                    "condition": condition,
+                    "agent_success": success,
+                    "evaluation_passed": success,
+                    "end_to_end_success": success,
+                    "observation_valid": True,
+                })
+
+                experiment["execution_order"].append({
+                    "run_id": run_id,
+                    "task_id": task,
+                    "trial": repetition,
+                    "condition": condition,
+                })
+
+    return experiment
+
+
+def test_bootstrap_interval_has_reasonable_coverage():
+    true_effect_pp = 15.0
+    covered = 0
+    simulations = 100
+
+    for simulation in range(simulations):
+        rng = random.Random(10_000 + simulation)
+
+        experiment = make_simulated_experiment(
+            rng,
+            probability_skill_only=0.20,
+            probability_control_only=0.05,
+        )
+
+        result = get_primary(
+            experiment,
+            bootstrap_resamples=400,
+            seed=20_000 + simulation,
+        )
+
+        lower = result["ci_lower_pp"]
+        upper = result["ci_upper_pp"]
+
+        assert lower is not None
+        assert upper is not None
+
+        if lower <= true_effect_pp <= upper:
+            covered += 1
+
+    coverage_rate = covered / simulations
+
+    # Broad tolerance: this is a reliability sanity check,
+    # not a claim of exact 95% calibration.
+    assert coverage_rate >= 0.80
+
+
+def test_bootstrap_has_reasonable_false_positive_rate():
+    false_positives = 0
+    simulations = 100
+
+    for simulation in range(simulations):
+        rng = random.Random(30_000 + simulation)
+
+        experiment = make_simulated_experiment(
+            rng,
+            probability_skill_only=0.10,
+            probability_control_only=0.10,
+        )
+
+        result = get_primary(
+            experiment,
+            bootstrap_resamples=400,
+            seed=40_000 + simulation,
+        )
+
+        lower = result["ci_lower_pp"]
+        upper = result["ci_upper_pp"]
+
+        assert lower is not None
+        assert upper is not None
+
+        if lower > 0 or upper < 0:
+            false_positives += 1
+
+    false_positive_rate = false_positives / simulations
+
+    # Allows Monte Carlo variation while catching substantial
+    # inflation of the nominal 5% false-positive rate.
+    assert false_positive_rate <= 0.15
