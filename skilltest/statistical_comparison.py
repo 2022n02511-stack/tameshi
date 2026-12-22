@@ -48,54 +48,60 @@ def _task_ids(experiment):
 
 
 def _execution_metadata(experiment):
-    """Return run metadata and IDs whose metadata is ambiguous."""
+    """Return unambiguous metadata and candidate slots for ambiguous IDs."""
     metadata = {}
+    candidates = defaultdict(set)
     ambiguous = set()
 
     entries = experiment.get("execution_order", [])
 
     if not isinstance(entries, list):
-        return metadata, ambiguous
+        return metadata, ambiguous, candidates
 
     for item in entries:
         if not isinstance(item, dict):
             continue
 
         run_id = item.get("run_id")
-        task_id = item.get("task_id")
-        repetition = item.get("trial")
-        condition = item.get("condition")
-
         if run_id is None:
             continue
 
         run_id = str(run_id)
+        task_id = item.get("task_id")
+        repetition = item.get("trial")
+        condition = item.get("condition")
 
-        if (
-            not isinstance(task_id, str)
-            or not task_id
-            or isinstance(repetition, bool)
-            or not isinstance(repetition, int)
-            or repetition < 1
-            or condition not in CONDITIONS
-        ):
+        valid = (
+            isinstance(task_id, str)
+            and bool(task_id)
+            and isinstance(repetition, int)
+            and not isinstance(repetition, bool)
+            and repetition >= 1
+            and condition in CONDITIONS
+        )
+
+        if not valid:
             ambiguous.add(run_id)
             metadata.pop(run_id, None)
             continue
 
-        value = (task_id, repetition, condition)
+        slot = (task_id, repetition, condition)
+        candidates[run_id].add(slot)
 
         if run_id in ambiguous:
             continue
 
-        if run_id in metadata and metadata[run_id] != value:
+        if run_id in metadata and metadata[run_id] != slot:
             ambiguous.add(run_id)
             metadata.pop(run_id, None)
             continue
 
-        metadata[run_id] = value
+        metadata[run_id] = slot
 
-    return metadata, ambiguous
+    for run_id in ambiguous:
+        metadata.pop(run_id, None)
+
+    return metadata, ambiguous, candidates
 
 
 def _success_value(run):
@@ -119,7 +125,9 @@ def _success_value(run):
 
 def _collect_observations(experiment):
     """Collect observations and identify ambiguous pair identities."""
-    execution, ambiguous_run_ids = _execution_metadata(experiment)
+    execution, ambiguous_run_ids, candidates = (
+        _execution_metadata(experiment)
+    )
 
     observations = {}
     duplicates = set()
@@ -138,70 +146,50 @@ def _collect_observations(experiment):
         run_id = run.get("run_id")
         run_id_key = str(run_id) if run_id is not None else None
 
-        legacy = execution.get(run_id_key)
-
         task_id = run.get("task_id")
         repetition = run.get("repetition")
         condition = run.get("condition")
 
+        explicit_valid = (
+            isinstance(task_id, str)
+            and bool(task_id)
+            and isinstance(repetition, int)
+            and not isinstance(repetition, bool)
+            and repetition >= 1
+            and condition in CONDITIONS
+        )
+
+        explicit_slot = (
+            (task_id, repetition, condition)
+            if explicit_valid else None
+        )
+
         if run_id_key in ambiguous_run_ids:
-            if (
-                isinstance(task_id, str)
-                and isinstance(repetition, int)
-                and not isinstance(repetition, bool)
-                and repetition >= 1
-                and condition in CONDITIONS
-            ):
-                metadata_errors.add(
-                    (task_id, repetition, condition)
-                )
+            possible_slots = candidates.get(run_id_key, set())
+
+            # Explicit metadata can resolve a conflict if it matches
+            # one of the conflicting execution-order candidates.
+            if explicit_slot is not None and explicit_slot in possible_slots:
+                metadata_errors.add(explicit_slot)
+            else:
+                metadata_errors.update(possible_slots)
+
+                if explicit_slot is not None:
+                    metadata_errors.add(explicit_slot)
+
             continue
 
+        legacy = execution.get(run_id_key)
+
         if legacy is not None:
-            legacy_task, legacy_repetition, legacy_condition = legacy
-
-            if (
-                task_id is not None
-                and task_id != legacy_task
-            ) or (
-                repetition is not None
-                and repetition != legacy_repetition
-            ) or (
-                condition is not None
-                and condition != legacy_condition
-            ):
-                if (
-                    isinstance(task_id, str)
-                    and isinstance(repetition, int)
-                    and not isinstance(repetition, bool)
-                    and repetition >= 1
-                    and condition in CONDITIONS
-                ):
-                    metadata_errors.add(
-                        (task_id, repetition, condition)
-                    )
-
-                metadata_errors.add(
-                    (legacy_task, legacy_repetition, legacy_condition)
-                )
+            if explicit_slot is not None and explicit_slot != legacy:
+                metadata_errors.add(explicit_slot)
+                metadata_errors.add(legacy)
                 continue
 
-            task_id = task_id or legacy_task
-            repetition = (
-                repetition
-                if repetition is not None
-                else legacy_repetition
-            )
-            condition = condition or legacy_condition
+            task_id, repetition, condition = legacy
 
-        if (
-            not isinstance(task_id, str)
-            or not task_id
-            or isinstance(repetition, bool)
-            or not isinstance(repetition, int)
-            or repetition < 1
-            or condition not in CONDITIONS
-        ):
+        elif not explicit_valid:
             continue
 
         key = (task_id, repetition, condition)
@@ -315,12 +303,18 @@ def _condition_coverage(
     infrastructure_errors,
     observed_keys,
 ):
-    scheduled = len(task_ids) * repetitions
+    """Classify every scheduled slot exactly once."""
+    counts = {
+        "valid": 0,
+        "invalid": 0,
+        "duplicate": 0,
+        "infrastructure_failures": 0,
+        "metadata_conflicts": 0,
+        "missing": 0,
+    }
+
     observed = 0
-    valid = 0
-    invalid = 0
-    infrastructure = 0
-    metadata_conflicts = 0
+    scheduled = len(task_ids) * repetitions
 
     for task_id in task_ids:
         for repetition in range(1, repetitions + 1):
@@ -330,38 +324,29 @@ def _condition_coverage(
                 observed += 1
 
             if key in metadata_errors:
-                metadata_conflicts += 1
+                category = "metadata_conflicts"
             elif key in duplicates:
-                invalid += 1
+                category = "duplicate"
             elif key in infrastructure_errors:
-                infrastructure += 1
+                category = "infrastructure_failures"
             elif key not in observations:
-                continue
+                category = "missing"
             elif observations[key] is None:
-                invalid += 1
+                category = "invalid"
             else:
-                valid += 1
+                category = "valid"
 
-    missing = (
-        scheduled
-        - observed
-        - infrastructure
-        - metadata_conflicts
-    )
+            counts[category] += 1
 
     return {
         "scheduled": scheduled,
         "observed": observed,
-        "valid": valid,
-        "invalid": invalid,
-        "infrastructure_failures": infrastructure,
-        "metadata_conflicts": metadata_conflicts,
-        "missing": max(0, missing),
+        **counts,
         "observation_coverage": (
             observed / scheduled if scheduled else None
         ),
         "valid_coverage": (
-            valid / scheduled if scheduled else None
+            counts["valid"] / scheduled if scheduled else None
         ),
     }
 
@@ -420,49 +405,76 @@ def _compare(
     exclusions = defaultdict(int)
     matched_pairs = 0
 
+    def slot_status(key):
+        if key in metadata_errors:
+            return "metadata_conflict"
+        if key in duplicates:
+            return "duplicate"
+        if key in infrastructure_errors:
+            return "infrastructure"
+        if key not in observations:
+            return "missing"
+        if observations[key] is None:
+            return "invalid"
+        return "valid"
+
     for task_id in task_ids:
         for repetition in range(1, repetitions + 1):
             skill_key = (task_id, repetition, "skill")
             comparator_key = (task_id, repetition, comparator)
 
-            pair_keys = (skill_key, comparator_key)
+            skill_status = slot_status(skill_key)
+            comparator_status = slot_status(comparator_key)
 
-            if any(key in metadata_errors for key in pair_keys):
+            # Pair-level precedence: identity, duplication,
+            # infrastructure, then observation validity.
+            if (
+                "metadata_conflict" in (
+                    skill_status, comparator_status
+                )
+            ):
                 exclusions["metadata_conflict"] += 1
                 continue
 
-            if any(key in duplicates for key in pair_keys):
+            if "duplicate" in (skill_status, comparator_status):
                 exclusions["duplicate_observation"] += 1
                 continue
 
-            if any(key in infrastructure_errors for key in pair_keys):
+            if "infrastructure" in (
+                skill_status, comparator_status
+            ):
                 exclusions["infrastructure_failure"] += 1
                 continue
 
-            skill_value = observations.get(skill_key)
-            comparator_value = observations.get(comparator_key)
+            if skill_status == "missing" and comparator_status == "missing":
+                reason = "both_missing"
+            elif skill_status == "invalid" and comparator_status == "invalid":
+                reason = "both_invalid"
+            elif skill_status == "missing" and comparator_status == "invalid":
+                reason = "skill_missing_comparator_invalid"
+            elif skill_status == "invalid" and comparator_status == "missing":
+                reason = "skill_invalid_comparator_missing"
+            elif skill_status == "missing":
+                reason = "skill_missing"
+            elif comparator_status == "missing":
+                reason = "comparator_missing"
+            elif skill_status == "invalid":
+                reason = "skill_invalid"
+            elif comparator_status == "invalid":
+                reason = "comparator_invalid"
+            else:
+                reason = None
 
-            if skill_value is None and comparator_value is None:
-                exclusions["both_observations_missing_or_invalid"] += 1
+            if reason is not None:
+                exclusions[reason] += 1
                 continue
 
-            if skill_value is None:
-                if skill_key not in observations:
-                    exclusions["skill_missing"] += 1
-                else:
-                    exclusions["skill_invalid"] += 1
-                continue
-
-            if comparator_value is None:
-                if comparator_key not in observations:
-                    exclusions["comparator_missing"] += 1
-                else:
-                    exclusions["comparator_invalid"] += 1
-                continue
-
-            task_differences[task_id].append(
-                skill_value - comparator_value
+            difference = (
+                observations[skill_key]
+                - observations[comparator_key]
             )
+
+            task_differences[task_id].append(difference)
             matched_pairs += 1
 
     for task_id, differences in task_differences.items():

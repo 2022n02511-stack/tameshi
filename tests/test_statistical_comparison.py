@@ -296,3 +296,195 @@ def test_condition_coverage_is_reported():
     assert result["condition_coverage"]["skill"]["valid"] == 20
     assert result["condition_coverage"]["control"]["valid"] == 19
     assert result["condition_coverage"]["control"]["invalid"] == 1
+
+def assert_coverage_balances(coverage):
+    categories = (
+        "valid",
+        "invalid",
+        "duplicate",
+        "infrastructure_failures",
+        "metadata_conflicts",
+        "missing",
+    )
+
+    assert sum(coverage[key] for key in categories) == coverage["scheduled"]
+
+
+def test_coverage_categories_account_for_every_slot():
+    experiment = make_experiment()
+
+    run = next(
+        item for item in experiment["runs"]
+        if item["task_id"] == "task-0"
+        and item["repetition"] == 1
+        and item["condition"] == "control"
+    )
+    run["observation_valid"] = False
+
+    result = get_primary(experiment)
+
+    for coverage in result["condition_coverage"].values():
+        assert_coverage_balances(coverage)
+
+    control = result["condition_coverage"]["control"]
+    assert control["invalid"] == 1
+    assert control["valid"] == 19
+    assert control["missing"] == 0
+
+
+def test_infrastructure_error_overlapping_observation_counts_once():
+    experiment = make_experiment()
+
+    experiment["infrastructure_errors"].append({
+        "task_id": "task-0",
+        "repetition": 1,
+        "condition": "control",
+    })
+
+    result = get_primary(experiment)
+    coverage = result["condition_coverage"]["control"]
+
+    assert_coverage_balances(coverage)
+    assert coverage["observed"] == 20
+    assert coverage["infrastructure_failures"] == 1
+    assert coverage["valid"] == 19
+    assert coverage["missing"] == 0
+
+
+def test_duplicate_and_infrastructure_overlap_counts_once():
+    experiment = make_experiment()
+
+    original = next(
+        item for item in experiment["runs"]
+        if item["task_id"] == "task-0"
+        and item["repetition"] == 1
+        and item["condition"] == "skill"
+    )
+    experiment["runs"].append(original.copy())
+
+    experiment["infrastructure_errors"].append({
+        "task_id": "task-0",
+        "repetition": 1,
+        "condition": "skill",
+    })
+
+    result = get_primary(experiment)
+    coverage = result["condition_coverage"]["skill"]
+
+    assert_coverage_balances(coverage)
+    assert coverage["duplicate"] == 1
+    assert coverage["infrastructure_failures"] == 0
+
+def test_conflicting_legacy_metadata_excludes_candidate_slots():
+    experiment = make_experiment()
+
+    run = next(
+        item for item in experiment["runs"]
+        if item["task_id"] == "task-0"
+        and item["repetition"] == 1
+        and item["condition"] == "skill"
+    )
+    run.pop("repetition")
+
+    execution = next(
+        item for item in experiment["execution_order"]
+        if item["run_id"] == run["run_id"]
+    )
+
+    conflicting = execution.copy()
+    conflicting["trial"] = 2
+    experiment["execution_order"].append(conflicting)
+
+    result = get_primary(experiment)
+
+    assert result["matched_pairs"] == 18
+    assert result["excluded_pairs"] == 2
+    assert result["exclusions_by_reason"]["metadata_conflict"] == 2
+
+    coverage = result["condition_coverage"]["skill"]
+    assert coverage["metadata_conflicts"] == 2
+    assert_coverage_balances(coverage)
+
+def test_both_missing_observations_have_distinct_reason():
+    experiment = make_experiment()
+
+    experiment["runs"] = [
+        run for run in experiment["runs"]
+        if not (
+            run["task_id"] == "task-0"
+            and run["repetition"] == 1
+            and run["condition"] in ("skill", "control")
+        )
+    ]
+
+    result = get_primary(experiment)
+
+    assert result["exclusions_by_reason"]["both_missing"] == 1
+
+
+def test_both_invalid_observations_have_distinct_reason():
+    experiment = make_experiment()
+
+    for run in experiment["runs"]:
+        if (
+            run["task_id"] == "task-0"
+            and run["repetition"] == 1
+            and run["condition"] in ("skill", "control")
+        ):
+            run["observation_valid"] = False
+
+    result = get_primary(experiment)
+
+    assert result["exclusions_by_reason"]["both_invalid"] == 1
+
+
+def test_mixed_missing_and_invalid_observations_are_distinguished():
+    experiment = make_experiment()
+
+    experiment["runs"] = [
+        run for run in experiment["runs"]
+        if not (
+            run["task_id"] == "task-0"
+            and run["repetition"] == 1
+            and run["condition"] == "skill"
+        )
+    ]
+
+    control = next(
+        run for run in experiment["runs"]
+        if run["task_id"] == "task-0"
+        and run["repetition"] == 1
+        and run["condition"] == "control"
+    )
+    control["observation_valid"] = False
+
+    result = get_primary(experiment)
+
+    assert (
+        result["exclusions_by_reason"]
+        ["skill_missing_comparator_invalid"]
+        == 1
+    )
+
+def test_pair_accounting_always_balances():
+    experiment = make_experiment()
+
+    experiment["runs"] = [
+        run for run in experiment["runs"]
+        if not (
+            run["task_id"] == "task-0"
+            and run["repetition"] == 1
+            and run["condition"] == "control"
+        )
+    ]
+
+    result = get_primary(experiment)
+
+    assert (
+        result["matched_pairs"] + result["excluded_pairs"]
+        == result["scheduled_pairs"]
+    )
+
+    assert sum(
+        result["exclusions_by_reason"].values()
+    ) == result["excluded_pairs"]
