@@ -360,6 +360,104 @@ def test_export_txt_report_writes_file(tmp_path, monkeypatch):
         encoding="utf-8"
     )
 
+def test_individual_text_report_includes_statistical_comparison():
+    data = {
+        "report_type": "benchmark_experiment",
+        "summary": {"id": "experiment-1"},
+        "runs": [],
+        "statistical_comparison": {
+            "status": "available",
+            "method": "hierarchical_paired_bootstrap",
+            "confidence_level": 0.95,
+            "comparisons": {
+                "skill_vs_control": {
+                    "priority": "primary",
+                    "comparator": "control",
+                    "effect_pp": 15.0,
+                    "ci_lower_pp": 5.0,
+                    "ci_upper_pp": 25.0,
+                    "verdict": "helped",
+                    "inference_status": "available",
+                    "contributing_tasks": 12,
+                    "matched_pairs": 96,
+                    "scheduled_pairs": 96,
+                    "excluded_pairs": 0,
+                    "pair_coverage": 1.0,
+                    "exclusions_by_reason": {},
+                    "per_task": [],
+                },
+            },
+        },
+    }
+
+    content = exporter.build_individual_text_report(data)
+
+    assert "STATISTICAL COMPARISON" in content
+    assert "Skill Vs Control" in content
+    assert "Effect: 15.0 pp" in content
+    assert "95% CI: [5.0, 25.0]" in content
+    assert "Verdict: helped" in content
+    assert "Matched pairs: 96" in content
+
+def test_individual_html_includes_statistical_comparison(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "report_type": "benchmark_experiment",
+        "generated_at": "2026-12-22T00:00:00+00:00",
+        "summary": {"id": "experiment-1"},
+        "runs": [],
+        "statistical_comparison": {
+            "status": "available",
+            "method": "hierarchical_paired_bootstrap",
+            "confidence_level": 0.95,
+            "bootstrap_resamples": 10000,
+            "comparisons": {
+                "skill_vs_control": {
+                    "priority": "primary",
+                    "comparator": "control",
+                    "effect_pp": 15.0,
+                    "ci_lower_pp": 5.0,
+                    "ci_upper_pp": 25.0,
+                    "verdict": "helped",
+                    "inference_status": "available",
+                    "contributing_tasks": 12,
+                    "matched_pairs": 96,
+                    "scheduled_pairs": 96,
+                    "excluded_pairs": 0,
+                    "pair_coverage": 1.0,
+                    "exclusions_by_reason": {},
+                    "per_task": [],
+                },
+            },
+        },
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_experiment_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_html_report(
+        tmp_path,
+        "experiment-1",
+        "benchmark_experiment",
+    )
+
+    content = output.read_text(encoding="utf-8")
+
+    assert "Statistical comparison" in content
+    assert "skill_vs_control" in content
+    assert '"effect_pp": 15.0' in content
+    assert '"verdict": "helped"' in content
+    assert '"method": "hierarchical_paired_bootstrap"' in content
+
+    # Verify the client-side renderer formats the comparison.
+    assert 'name.replace(/_/g, " ").toUpperCase()' in content
+    assert '`${display(r.effect_pp)} pp`' in content
+
 def test_build_run_export_resolves_symlinked_result_directory(tmp_path):
     root = tmp_path / "runs"
     actual_dir = root / "actual"
@@ -542,6 +640,60 @@ def test_build_run_report_export(tmp_path, monkeypatch):
     assert result["run"]["record"]["run_id"] == "run-1"
     assert result["run"]["artifacts"]["agent_response"]["content"] == "Completed"
 
+def test_export_individual_csv_report_includes_statistical_comparisons(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "runs": [],
+        "statistical_comparison": {
+            "status": "available",
+            "method": "hierarchical_paired_bootstrap",
+            "confidence_level": 0.95,
+            "comparisons": {
+                "skill_vs_control": {
+                    "priority": "primary",
+                    "comparator": "control",
+                    "effect_pp": 15.0,
+                    "ci_lower_pp": 5.0,
+                    "ci_upper_pp": 25.0,
+                    "verdict": "helped",
+                    "inference_status": "available",
+                    "contributing_tasks": 12,
+                    "matched_pairs": 96,
+                    "scheduled_pairs": 96,
+                    "excluded_pairs": 0,
+                    "pair_coverage": 1.0,
+                    "condition_coverage": {},
+                    "exclusions_by_reason": {},
+                },
+            },
+        },
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_experiment_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_csv_report(
+        tmp_path,
+        "experiment-1",
+        "benchmark_experiment",
+    )
+
+    with output.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+
+    assert len(rows) == 1
+    assert rows[0]["record_type"] == "statistical_comparison"
+    assert rows[0]["comparison_name"] == "skill_vs_control"
+    assert rows[0]["effect_pp"] == "15.0"
+    assert rows[0]["ci_lower_pp"] == "5.0"
+    assert rows[0]["ci_upper_pp"] == "25.0"
+    assert rows[0]["verdict"] == "helped"
+    assert rows[0]["matched_pairs"] == "96"
 
 def test_build_run_report_export_rejects_unknown_id(tmp_path, monkeypatch):
     monkeypatch.setattr(
@@ -600,6 +752,11 @@ def test_build_experiment_report_export(tmp_path, monkeypatch):
     assert result["artifacts"]["manifest"]["data"] == manifest
     assert len(result["runs"]) == 1
     assert result["runs"][0]["record"]["run_id"] == "run-1"
+    assert result["statistical_comparison"]["status"] == "unavailable"
+    assert result["statistical_comparison"]["method"] == (
+        "hierarchical_paired_bootstrap"
+    )
+    assert result["statistical_comparison"]["comparisons"] == {}
 
 
 def test_build_experiment_report_export_rejects_unknown_id(
@@ -784,11 +941,15 @@ def test_export_individual_experiment_csv_report_writes_file(
     with output.open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))
 
-    assert len(rows) == 2
+    assert len(rows) == 3
+    assert rows[0]["record_type"] == "run"
+    assert rows[1]["record_type"] == "run"
     assert rows[0]["run_id"] == "run-1"
     assert rows[1]["run_id"] == "run-2"
     assert rows[1]["end_to_end_success"] == "False"
     assert rows[1]["total_tokens"] == "40"
+    assert rows[2]["record_type"] == "statistical_comparison"
+    assert rows[2]["comparison_status"] == "unavailable"
 
 def test_export_individual_csv_report_rejects_unsupported_type(tmp_path):
     with pytest.raises(
@@ -2265,3 +2426,109 @@ def test_discover_archive_defaults_legacy_experiment_to_single(tmp_path):
     assert discovered["experiment_type"] == "single"
     assert discovered["tasks"] == []
     assert discovered["task"] == "hello_world"
+
+def test_build_experiment_report_export_uses_canonical_experiment_data(
+    tmp_path,
+    monkeypatch,
+):
+    experiment_data = {
+        "task_id": "task-1",
+        "repetitions": 2,
+        "seed": 42,
+        "tasks": [{"task_id": "task-1"}],
+    }
+
+    experiment_dir = tmp_path / "experiments" / "experiment-1"
+    experiment_dir.mkdir(parents=True)
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps(experiment_data),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda *args, **kwargs: {
+            "runs": {},
+            "experiments": [{"id": "experiment-1"}],
+        },
+    )
+
+    expected_comparison = {
+        "schema_version": 1,
+        "status": "available",
+        "comparisons": {"skill_vs_control": {"effect_pp": 15.0}},
+    }
+    received = {}
+
+    def fake_build_comparison(data):
+        received["experiment"] = data
+        return expected_comparison
+
+    monkeypatch.setattr(
+        exporter,
+        "build_statistical_comparison",
+        fake_build_comparison,
+    )
+
+    result = exporter.build_experiment_report_export(
+        tmp_path,
+        "experiment-1",
+    )
+
+    assert received["experiment"] == experiment_data
+    assert result["statistical_comparison"] is expected_comparison
+
+@pytest.mark.parametrize("artifact_status", ["missing", "unreadable"])
+def test_build_experiment_report_export_without_readable_artifact(
+    tmp_path,
+    monkeypatch,
+    artifact_status,
+):
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda *args, **kwargs: {
+            "runs": {},
+            "experiments": [{"id": "experiment-1"}],
+        },
+    )
+
+    monkeypatch.setattr(
+        exporter,
+        "load_experiment_artifacts",
+        lambda *args, **kwargs: {
+            "experiment": {
+                "status": artifact_status,
+                "data": None,
+            },
+            "manifest": {
+                "status": "missing",
+                "data": None,
+            },
+        },
+    )
+
+    def unexpected_comparison_call(*args, **kwargs):
+        raise AssertionError(
+            "Statistics must not be calculated without canonical data."
+        )
+
+    monkeypatch.setattr(
+        exporter,
+        "build_statistical_comparison",
+        unexpected_comparison_call,
+    )
+
+    result = exporter.build_experiment_report_export(
+        tmp_path,
+        "experiment-1",
+    )
+
+    comparison = result["statistical_comparison"]
+
+    assert comparison["status"] == "unavailable"
+    assert comparison["comparisons"] == {}
+    assert comparison["sampling_unit"] == "task"
+    assert comparison["task_weighting"] == "equal"
+    assert result["artifacts"]["experiment"]["status"] == artifact_status

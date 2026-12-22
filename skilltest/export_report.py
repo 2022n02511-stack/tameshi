@@ -9,6 +9,7 @@ from skilltest.archive_report import (
 from skilltest.individual_report_html import _INDIVIDUAL_SCRIPT
 from skilltest.archive_html_report import _ARCHIVE_SCRIPT
 from skilltest.html_theme import build_page
+from skilltest.statistical_comparison import build_statistical_comparison
 
 def read_text_artifact(path):
     """Read a text artifact without failing the complete export."""
@@ -260,6 +261,7 @@ def build_run_report_export(runs_dir, run_id):
     }
 
 
+
 def build_experiment_report_export(runs_dir, experiment_id):
     """Build a complete export payload for one benchmark experiment."""
     archive = discover_archive(runs_dir)
@@ -277,6 +279,33 @@ def build_experiment_report_export(runs_dir, experiment_id):
             f"Benchmark experiment not found: {experiment_id}"
         )
 
+    artifacts = load_experiment_artifacts(runs_dir, experiment_id)
+    experiment_artifact = artifacts.get("experiment", {})
+    experiment_data = experiment_artifact.get("data")
+
+    if (
+        experiment_artifact.get("status") == "available"
+        and isinstance(experiment_data, dict)
+    ):
+        statistical_comparison = build_statistical_comparison(
+            experiment_data
+        )
+    else:
+        statistical_comparison = {
+            "schema_version": 1,
+            "status": "unavailable",
+            "method": "hierarchical_paired_bootstrap",
+            "confidence_level": 0.95,
+            "bootstrap_resamples": 10_000,
+            "sampling_unit": "task",
+            "task_weighting": "equal",
+            "equivalence_margin_pp": None,
+            "unavailable_reason": (
+                "Original experiment artifact is missing or unreadable."
+            ),
+            "comparisons": {},
+        }
+
     runs = [
         build_run_export(record, runs_dir)
         for record in archive.get("runs", {}).values()
@@ -288,12 +317,11 @@ def build_experiment_report_export(runs_dir, experiment_id):
         "report_type": "benchmark_experiment",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "summary": experiment,
-        "artifacts": load_experiment_artifacts(
-            runs_dir,
-            experiment_id,
-        ),
+        "artifacts": artifacts,
+        "statistical_comparison": statistical_comparison,
         "runs": runs,
     }
+
 
 def export_individual_json_report(
     runs_dir,
@@ -361,6 +389,8 @@ def export_individual_csv_report(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     fieldnames = [
+        "record_type",
+        # Run fields
         "run_id",
         "task_id",
         "provider",
@@ -374,6 +404,26 @@ def export_individual_csv_report(
         "total_tokens",
         "duration_seconds",
         "failure_category",
+        # Statistical comparison fields
+        "comparison_name",
+        "priority",
+        "comparator",
+        "comparison_status",
+        "method",
+        "confidence_level",
+        "effect_pp",
+        "ci_lower_pp",
+        "ci_upper_pp",
+        "verdict",
+        "inference_status",
+        "contributing_tasks",
+        "matched_pairs",
+        "scheduled_pairs",
+        "excluded_pairs",
+        "pair_coverage",
+        "condition_coverage",
+        "exclusions_by_reason",
+        "unavailable_reason",
     ]
 
     with output_path.open(
@@ -387,13 +437,21 @@ def export_individual_csv_report(
         )
         writer.writeheader()
 
+        # Preserve the existing individual run records.
         for item in runs:
-            record = item.get("record") or {}
+            if not isinstance(item, dict):
+                continue
+
+            record = item.get("record")
+            if not isinstance(record, dict):
+                record = {}
+
             agent_result = record.get("agent_result")
             if not isinstance(agent_result, dict):
                 agent_result = {}
 
             writer.writerow({
+                "record_type": "run",
                 "run_id": record.get("run_id"),
                 "task_id": record.get("task_id"),
                 "provider": record.get("provider"),
@@ -411,6 +469,75 @@ def export_individual_csv_report(
                     or agent_result.get("failure_category")
                 ),
             })
+
+        # Statistical comparison rows are specific to experiments.
+        if report_type == "benchmark_experiment":
+            comparison_data = data.get("statistical_comparison")
+
+            if not isinstance(comparison_data, dict):
+                comparison_data = {
+                    "status": "unavailable",
+                    "unavailable_reason": (
+                        "Statistical comparison data is missing."
+                    ),
+                }
+
+            comparisons = comparison_data.get("comparisons")
+            if not isinstance(comparisons, dict):
+                comparisons = {}
+
+            if comparison_data.get("status") != "available":
+                writer.writerow({
+                    "record_type": "statistical_comparison",
+                    "comparison_status": comparison_data.get(
+                        "status", "unavailable"
+                    ),
+                    "method": comparison_data.get("method"),
+                    "confidence_level": comparison_data.get(
+                        "confidence_level"
+                    ),
+                    "unavailable_reason": comparison_data.get(
+                        "unavailable_reason"
+                    ),
+                })
+            else:
+                for name, comparison in comparisons.items():
+                    if not isinstance(comparison, dict):
+                        continue
+
+                    writer.writerow({
+                        "record_type": "statistical_comparison",
+                        "comparison_name": name,
+                        "priority": comparison.get("priority"),
+                        "comparator": comparison.get("comparator"),
+                        "comparison_status": comparison_data.get("status"),
+                        "method": comparison_data.get("method"),
+                        "confidence_level": comparison_data.get(
+                            "confidence_level"
+                        ),
+                        "effect_pp": comparison.get("effect_pp"),
+                        "ci_lower_pp": comparison.get("ci_lower_pp"),
+                        "ci_upper_pp": comparison.get("ci_upper_pp"),
+                        "verdict": comparison.get("verdict"),
+                        "inference_status": comparison.get(
+                            "inference_status"
+                        ),
+                        "contributing_tasks": comparison.get(
+                            "contributing_tasks"
+                        ),
+                        "matched_pairs": comparison.get("matched_pairs"),
+                        "scheduled_pairs": comparison.get("scheduled_pairs"),
+                        "excluded_pairs": comparison.get("excluded_pairs"),
+                        "pair_coverage": comparison.get("pair_coverage"),
+                        "condition_coverage": json.dumps(
+                            comparison.get("condition_coverage", {}),
+                            ensure_ascii=False,
+                        ),
+                        "exclusions_by_reason": json.dumps(
+                            comparison.get("exclusions_by_reason", {}),
+                            ensure_ascii=False,
+                        ),
+                    })
 
     return output_path
 
@@ -473,6 +600,86 @@ def _task_summary_lines(tasks, indent="  "):
 
     return lines
 
+def _statistical_comparison_lines(comparison_data):
+    """Format statistical comparison results for plain-text exports."""
+    if not isinstance(comparison_data, dict):
+        comparison_data = {}
+
+    lines = [
+        "STATISTICAL COMPARISON",
+        "-" * 60,
+        f"Status: {comparison_data.get('status', 'unavailable')}",
+        f"Method: {comparison_data.get('method', '-')}",
+        f"Confidence level: {comparison_data.get('confidence_level', '-')}",
+    ]
+
+    if comparison_data.get("status") != "available":
+        lines.append(
+            "Reason: "
+            + str(
+                comparison_data.get(
+                    "unavailable_reason",
+                    "Statistical comparison data is unavailable.",
+                )
+            )
+        )
+        return lines
+
+    comparisons = comparison_data.get("comparisons")
+    if not isinstance(comparisons, dict) or not comparisons:
+        lines.append("No comparison results are available.")
+        return lines
+
+    for name, result in comparisons.items():
+        if not isinstance(result, dict):
+            continue
+
+        lines.extend([
+            "",
+            name.replace("_", " ").title(),
+            f"  Priority: {result.get('priority', '-')}",
+            f"  Comparator: {result.get('comparator', '-')}",
+            f"  Effect: {result.get('effect_pp', 'N/A')} pp",
+            (
+                "  95% CI: "
+                f"[{result.get('ci_lower_pp', 'N/A')}, "
+                f"{result.get('ci_upper_pp', 'N/A')}]"
+            ),
+            f"  Verdict: {result.get('verdict', 'Unavailable')}",
+            f"  Inference status: {result.get('inference_status', '-')}",
+            f"  Contributing tasks: {result.get('contributing_tasks', '-')}",
+            f"  Matched pairs: {result.get('matched_pairs', '-')}",
+            f"  Scheduled pairs: {result.get('scheduled_pairs', '-')}",
+            f"  Excluded pairs: {result.get('excluded_pairs', '-')}",
+            f"  Pair coverage: {result.get('pair_coverage', '-')}",
+        ])
+
+        exclusions = result.get("exclusions_by_reason")
+        if isinstance(exclusions, dict) and exclusions:
+            lines.append("  Exclusions by reason:")
+            for reason, count in exclusions.items():
+                lines.append(f"    {reason}: {count}")
+
+        per_task = result.get("per_task")
+        if isinstance(per_task, list) and per_task:
+            lines.append("  Per-task results:")
+            for task in per_task:
+                if not isinstance(task, dict):
+                    continue
+                lines.append(
+                    "    "
+                    f"{task.get('task_id', '-')}: "
+                    f"{task.get('effect_pp', 'N/A')} pp"
+                )
+
+    lines.extend([
+        "",
+        "Note: Tasks are equally weighted. "
+        "Confidence intervals use hierarchical paired bootstrap.",
+    ])
+
+    return lines
+
 def build_individual_text_report(data):
     """Render one benchmark run or experiment as plain text."""
     lines = [
@@ -508,7 +715,14 @@ def build_individual_text_report(data):
                 *task_lines,
             ])
 
-        lines.append("")
+        lines.extend([
+            "",
+            *_statistical_comparison_lines(
+                data.get("statistical_comparison")
+            ),
+            "",
+        ])
+
         runs = data.get("runs", [])
 
     for index, item in enumerate(runs, start=1):

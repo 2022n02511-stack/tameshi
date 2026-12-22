@@ -88,6 +88,105 @@ const by = c => agg(runs.filter(r => r.condition === c));
     );
   }));
 }
+function statisticalComparisonSection() {
+  const comparisonData = obj(data.statistical_comparison);
+  const status = comparisonData.status ?? "unavailable";
+
+  if (status !== "available") {
+    const reason = comparisonData.unavailable_reason
+      ?? "Statistical comparison data is unavailable.";
+
+    return section(
+      "statistical-comparison",
+      "Statistical comparison",
+      "Paired skill comparisons with hierarchical bootstrap confidence intervals.",
+      note(String(reason))
+    );
+  }
+
+  const comparisons = obj(comparisonData.comparisons);
+  const entries = Object.entries(comparisons);
+
+  if (!entries.length) {
+    return section(
+      "statistical-comparison",
+      "Statistical comparison",
+      "Paired skill comparisons with hierarchical bootstrap confidence intervals.",
+      note("No comparison results are available.")
+    );
+  }
+
+  const display = value =>
+    value == null ? "N/A" : String(value);
+
+  const coverage = value =>
+    typeof value === "number" && Number.isFinite(value)
+      ? (value * 100).toFixed(1) + "%"
+      : "N/A";
+
+  const blocks = entries.map(([name, result]) => {
+    const r = obj(result);
+
+    const ci = `[${display(r.ci_lower_pp)}, ${display(r.ci_upper_pp)}]`;
+
+    const facts = [
+      ["Priority", display(r.priority)],
+      ["Comparator", display(r.comparator)],
+      ["Effect", `${display(r.effect_pp)} pp`],
+      ["95% confidence interval", ci],
+      ["Verdict", display(r.verdict)],
+      ["Inference status", display(r.inference_status)],
+      ["Contributing tasks", display(r.contributing_tasks)],
+      ["Matched pairs", display(r.matched_pairs)],
+      ["Scheduled pairs", display(r.scheduled_pairs)],
+      ["Excluded pairs", display(r.excluded_pairs)],
+      ["Pair coverage", coverage(r.pair_coverage)]
+    ];
+
+    const exclusions = obj(r.exclusions_by_reason);
+    const exclusionRows = Object.entries(exclusions)
+      .map(([reason, count]) => [reason, display(count)]);
+
+    const perTask = Array.isArray(r.per_task)
+      ? r.per_task
+      : [];
+
+    const taskRows = perTask
+      .filter(task => task && typeof task === "object")
+      .map(task => [
+        String(task.task_id ?? "unknown"),
+        `${display(task.effect_pp)} pp`,
+        `matched: ${display(task.matched_pairs)}`
+      ]);
+
+    return h("div", { class: "stack" },
+      h("b", { text: name.replace(/_/g, " ").toUpperCase() }),
+      rows(facts),
+      exclusionRows.length
+        ? h("div", { class: "stack" },
+            h("b", { text: "Exclusions by reason" }),
+            rows(exclusionRows))
+        : null,
+      taskRows.length
+        ? h("div", { class: "stack" },
+            h("b", { text: "Per-task results" }),
+            rows(taskRows))
+        : null
+    );
+  });
+
+  return section(
+    "statistical-comparison",
+    "Statistical comparison",
+    `${comparisonData.method ?? "Statistical method"} · ` +
+      `${display(comparisonData.confidence_level * 100)}% confidence level · ` +
+      `${display(comparisonData.bootstrap_resamples)} resamples`,
+    h("div", { class: "stack" },
+      ...blocks,
+      note("Tasks are equally weighted. Confidence intervals use hierarchical paired bootstrap.")
+    )
+  );
+}
 /* ---- run blocks, shared by the single-run page and expanded table rows ---- */
 function artifact(art, label) {
   if (!art || typeof art !== "object") return note(label + " not recorded.");
@@ -196,15 +295,31 @@ function buildRun() {
 /* ---- experiment ---- */
 function buildExperiment() {
   if (!runs.length) {
-  const taskBlock = taskSummaryBlock(obj(data.summary).tasks);
+    const taskBlock = taskSummaryBlock(obj(data.summary).tasks);
 
-  return mount(
-    [h("div", { class: "summary", text: "No runs were recorded in this experiment." })],
-    taskBlock
-      ? [section("tasks", "Per-task summaries", "Observation coverage and pass rates for each task.", taskBlock)]
-      : []
-  );
-}
+    const sections = [];
+
+    if (taskBlock) {
+      sections.push(
+        section(
+          "tasks",
+          "Per-task summaries",
+          "Observation coverage and pass rates for each task.",
+          taskBlock
+        )
+      );
+    }
+
+    sections.push(statisticalComparisonSection());
+
+    return mount(
+      [h("div", {
+        class: "summary",
+        text: "No runs were recorded in this experiment."
+      })],
+      sections
+    );
+  }
 
   const b = by("baseline"), s = by("skill");
   const line = h("div", { class: "summary" },
@@ -310,6 +425,8 @@ function buildExperiment() {
     section("conditions", "Conditions", "Share of runs that executed and passed evaluation.", condRows),
     section("tasks", "Per-task summaries", "Observation coverage and pass rates for each task.",
       taskSummaryBlock(obj(data.summary).tasks) || note("No per-task summaries recorded.")),
+    statisticalComparisonSection(),
+    section("failures", "Failures", "Runs carrying a failure category.", fe.length ? rows(fe) : note("No categorized failures recorded.")),
     section("failures", "Failures", "Runs carrying a failure category.", fe.length ? rows(fe) : note("No categorized failures recorded.")),
     section("runs", "Runs", "Click a row for prompt, response, tool calls and evaluation.",
       h("div", { class: "toolbar" }, search, condSel, resSel, reset, count),
