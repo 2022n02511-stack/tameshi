@@ -311,3 +311,211 @@ def test_run_experiment_respects_provider_concurrency_limit(
     assert completed == 15
     assert len(record["runs"]) == 15
     assert max_active == 2
+
+from skilltest.experiment import run_suite_experiment
+
+
+def test_run_suite_experiment_executes_all_tasks_and_conditions(
+    tmp_path,
+    monkeypatch,
+):
+    skill_file = tmp_path / "SKILL.md"
+    control_file = tmp_path / "control.md"
+    skill_file.write_text("# Skill")
+    control_file.write_text("# Control")
+
+    tasks = [
+        SimpleNamespace(
+            task=SimpleNamespace(id="alpha"),
+            sha256="a" * 64,
+        ),
+        SimpleNamespace(
+            task=SimpleNamespace(id="beta"),
+            sha256="b" * 64,
+        ),
+    ]
+
+    calls = []
+
+    def fake_run_task(**kwargs):
+        calls.append(kwargs)
+        return make_result(
+            kwargs["condition"],
+            f"run-{len(calls)}",
+        )
+
+    monkeypatch.setattr(
+        "skilltest.experiment.run_task",
+        fake_run_task,
+    )
+
+    record = run_suite_experiment(
+        tasks=tasks,
+        adapter=SimpleNamespace(model="mock-model"),
+        provider="mock",
+        skill_file=skill_file,
+        control_file=control_file,
+        repetitions=2,
+        runs_dir=tmp_path / "runs",
+        seed=42,
+    )
+
+    assert len(calls) == 12
+    assert len(record["runs"]) == 12
+    assert record["experiment_type"] == "suite"
+    assert record["status"] == "completed"
+
+    assert {run["task_id"] for run in record["runs"]} == {
+        "alpha",
+        "beta",
+    }
+
+    assert len(record["tasks"]) == 2
+
+    for task_record in record["tasks"]:
+        assert task_record["summary"]["baseline"]["total_runs"] == 2
+        assert task_record["summary"]["skill"]["total_runs"] == 2
+        assert task_record["summary"]["control"]["total_runs"] == 2
+
+    for condition in CONDITIONS:
+        assert sum(
+            call["condition"] == condition
+            for call in calls
+        ) == 4
+
+
+def test_run_suite_experiment_aggregates_results_across_tasks(
+    tmp_path,
+    monkeypatch,
+):
+    skill_file = tmp_path / "SKILL.md"
+    control_file = tmp_path / "control.md"
+    skill_file.write_text("# Skill")
+    control_file.write_text("# Control")
+
+    tasks = [
+        SimpleNamespace(
+            task=SimpleNamespace(id="alpha"),
+            sha256="a" * 64,
+        ),
+        SimpleNamespace(
+            task=SimpleNamespace(id="beta"),
+            sha256="b" * 64,
+        ),
+    ]
+
+    def fake_run_task(**kwargs):
+        passed = kwargs["task"].id == "alpha"
+
+        return make_result(
+            kwargs["condition"],
+            f"{kwargs['task'].id}-{kwargs['condition']}",
+            evaluation_passed=passed,
+        )
+
+    monkeypatch.setattr(
+        "skilltest.experiment.run_task",
+        fake_run_task,
+    )
+
+    record = run_suite_experiment(
+        tasks=tasks,
+        adapter=SimpleNamespace(model="mock-model"),
+        provider="mock",
+        skill_file=skill_file,
+        control_file=control_file,
+        repetitions=1,
+        runs_dir=tmp_path / "runs",
+    )
+
+    assert record["tasks"][0]["summary"]["baseline"]["pass_rate"] == 1
+    assert record["tasks"][1]["summary"]["baseline"]["pass_rate"] == 0
+
+    assert record["summary"]["baseline"]["total_runs"] == 2
+    assert record["summary"]["baseline"]["passed_runs"] == 1
+    assert record["summary"]["baseline"]["pass_rate"] == 0.5
+
+
+def test_run_suite_experiment_rejects_max_runs_exceeded(tmp_path):
+    skill_file = tmp_path / "SKILL.md"
+    control_file = tmp_path / "control.md"
+    skill_file.write_text("# Skill")
+    control_file.write_text("# Control")
+
+    tasks = [
+        SimpleNamespace(
+            task=SimpleNamespace(id="alpha"),
+            sha256="a" * 64,
+        ),
+        SimpleNamespace(
+            task=SimpleNamespace(id="beta"),
+            sha256="b" * 64,
+        ),
+    ]
+
+    with pytest.raises(ValueError, match="max_runs"):
+        run_suite_experiment(
+            tasks=tasks,
+            adapter=SimpleNamespace(model="mock-model"),
+            provider="mock",
+            skill_file=skill_file,
+            control_file=control_file,
+            repetitions=2,
+            max_runs=11,
+            runs_dir=tmp_path / "runs",
+        )
+
+
+def test_run_suite_experiment_records_worker_exceptions(
+    tmp_path,
+    monkeypatch,
+):
+    skill_file = tmp_path / "SKILL.md"
+    control_file = tmp_path / "control.md"
+    skill_file.write_text("# Skill")
+    control_file.write_text("# Control")
+
+    tasks = [
+        SimpleNamespace(
+            task=SimpleNamespace(id="alpha"),
+            sha256="a" * 64,
+        ),
+    ]
+
+    def fake_run_task(**kwargs):
+        if kwargs["condition"] == "baseline":
+            raise RuntimeError("simulated infrastructure error")
+
+        return make_result(
+            kwargs["condition"],
+            f"run-{kwargs['condition']}",
+        )
+
+    monkeypatch.setattr(
+        "skilltest.experiment.run_task",
+        fake_run_task,
+    )
+
+    with pytest.raises(RuntimeError, match="unexpected worker error"):
+        run_suite_experiment(
+            tasks=tasks,
+            adapter=SimpleNamespace(model="mock-model"),
+            provider="mock",
+            skill_file=skill_file,
+            control_file=control_file,
+            repetitions=1,
+            runs_dir=tmp_path / "runs",
+        )
+
+    experiment_files = list(
+        (tmp_path / "runs" / "experiments").glob("*/experiment.json")
+    )
+
+    assert len(experiment_files) == 1
+
+    saved = json.loads(experiment_files[0].read_text())
+
+    assert saved["status"] == "failed"
+    assert len(saved["infrastructure_errors"]) == 1
+    assert saved["infrastructure_errors"][0]["task_id"] == "alpha"
+    assert len(saved["runs"]) == 2
