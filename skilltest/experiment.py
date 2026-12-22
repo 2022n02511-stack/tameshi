@@ -711,6 +711,7 @@ def _run_experiment_tasks(
                 runs_dir=experiment_directory / "runs",
                 condition=condition,
                 context_file=context_file,
+                repetition=repetition,
             )
 
     try:
@@ -878,6 +879,7 @@ def _run_experiment_tasks(
             {
                 "run_id": result.run_id,
                 "task_id": task_id,
+                "repetition": repetition,
                 "condition": result.condition,
                 "agent_success": result.agent_success,
                 "evaluation_passed": result.evaluation_passed,
