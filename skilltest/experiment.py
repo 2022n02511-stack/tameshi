@@ -121,6 +121,23 @@ def build_summary_box(summary, expected, width):
         table.add_row(label, *cells)
 
     row("Total runs", lambda m: f"{m['total_runs']}/{expected}")
+    row(
+        "Valid observations",
+        lambda m: m.get("valid_observations", m["total_runs"]),
+    )
+    row(
+        "Invalid observations",
+        lambda m: m.get("invalid_observations", 0),
+    )
+    row(
+        "Observation coverage",
+        lambda m: pct(m.get("observation_coverage")),
+    )
+    row(
+        "Valid-observation pass rate",
+        lambda m: pct(m.get("valid_observation_pass_rate")),
+        lambda m: rate_style(m.get("valid_observation_pass_rate")),
+    )
     row("Exec successes", lambda m: m["execution_successes"])
     row(
         "Exec failures",
@@ -288,7 +305,15 @@ def build_experiment_dashboard(ui):
     left = Group(*left_parts)
 
     # ---- summary (right side, or below when the terminal is narrow) ----
-    summary = summarize_results(results)
+    summary = summarize_results(
+        results,
+        scheduled_runs={
+            condition: sum(
+                1 for job in jobs if job[2] == condition
+            )
+            for condition in CONDITIONS
+        },
+    )
     summary_box = build_summary_box(
         summary,
         ui["expected_per_condition"],
@@ -322,7 +347,9 @@ class DynamicDashboard:
     def __rich_console__(self, console, options):
         yield build_experiment_dashboard(self.ui)
 
-def summarize_results(results):
+
+def summarize_results(results, scheduled_runs=None):
+    """Summarize results while distinguishing valid from invalid observations."""
     summary = {}
 
     for condition in CONDITIONS:
@@ -332,46 +359,87 @@ def summarize_results(results):
         ]
 
         total = len(condition_results)
-
-        execution_successes = sum(
-            result.agent_success
-            for result in condition_results
+        scheduled = (
+            scheduled_runs.get(condition, total)
+            if isinstance(scheduled_runs, dict)
+            else scheduled_runs if scheduled_runs is not None
+            else total
         )
 
+        valid_results = [
+            result for result in condition_results
+            if getattr(result, "observation_valid", True)
+        ]
+
+        invalid_results = [
+            result for result in condition_results
+            if not getattr(result, "observation_valid", True)
+        ]
+
+        execution_successes = sum(
+            result.agent_success for result in condition_results
+        )
         execution_failures = total - execution_successes
 
         evaluated = [
             result for result in condition_results
             if result.agent_success
             and result.evaluation_passed is not None
+            and getattr(result, "observation_valid", True)
         ]
 
         evaluation_passed = sum(
-            result.evaluation_passed is True
-            for result in evaluated
+            result.evaluation_passed is True for result in evaluated
         )
-
         evaluation_failed = len(evaluated) - evaluation_passed
-
         end_to_end_successes = evaluation_passed
+
+        valid_successes = sum(
+            result.agent_success and result.evaluation_passed is True
+            for result in valid_results
+        )
 
         token_values = [
             result.agent_result.total_tokens
             for result in condition_results
-            if result.agent_result.total_tokens is not None
+            if getattr(result.agent_result, "total_tokens", None) is not None
         ]
 
         failure_categories = {}
+        invalid_observation_categories = {}
+        evaluation_failure_categories = {}
 
         for result in condition_results:
-            category = getattr(result.agent_result, "failure_category", None)
+            category = getattr(
+                result.agent_result, "failure_category", None
+            )
+            evaluation_category = getattr(
+                result, "evaluation_failure_category", None
+            )
 
             if category:
                 failure_categories[category] = (
                     failure_categories.get(category, 0) + 1
                 )
 
+            if evaluation_category:
+                evaluation_failure_categories[evaluation_category] = (
+                    evaluation_failure_categories.get(evaluation_category, 0) + 1
+                )
+
+            if not getattr(result, "observation_valid", True):
+                invalid_category = (
+                    category or evaluation_category or "unknown"
+                )
+                invalid_observation_categories[invalid_category] = (
+                    invalid_observation_categories.get(invalid_category, 0) + 1
+                )
+
+        invalid_count = len(invalid_results) + max(0, scheduled - total)
+        valid_count = len(valid_results)
+
         summary[condition] = {
+            # Legacy fields: retained for compatibility.
             "total_runs": total,
             "execution_successes": execution_successes,
             "execution_failures": execution_failures,
@@ -382,8 +450,7 @@ def summarize_results(results):
             "evaluation_passed_runs": evaluation_passed,
             "evaluation_failed_runs": evaluation_failed,
             "evaluation_pass_rate": (
-                evaluation_passed / len(evaluated)
-                if evaluated else None
+                evaluation_passed / len(evaluated) if evaluated else None
             ),
             "end_to_end_successes": end_to_end_successes,
             "end_to_end_success_rate": (
@@ -400,9 +467,23 @@ def summarize_results(results):
                 sum(token_values) / len(token_values)
                 if token_values else None
             ),
+
+            # New observation-quality fields.
+            "scheduled_runs": scheduled,
+            "valid_observations": valid_count,
+            "invalid_observations": invalid_count,
+            "observation_coverage": (
+                valid_count / scheduled if scheduled else None
+            ),
+            "valid_observation_pass_rate": (
+                valid_successes / valid_count if valid_count else None
+            ),
+            "invalid_observation_categories": invalid_observation_categories,
+            "evaluation_failure_categories": evaluation_failure_categories,
         }
 
     return summary
+
 
 
 
@@ -656,6 +737,7 @@ def _run_experiment_tasks(
                         result = future.result()
                     except Exception as error:
                         message = f"{type(error).__name__}: {error}"
+                        category = "unexpected_runner_exception"
 
                         with ui["lock"]:
                             statuses[key] = "failed"
@@ -665,6 +747,8 @@ def _run_experiment_tasks(
                                 "repetition": repetition,
                                 "condition": condition,
                                 "error": message,
+                                "failure_category": "unexpected_runner_exception",
+                                "observation_valid": False,
                             })
 
                         continue
@@ -694,12 +778,33 @@ def _run_experiment_tasks(
                         else:
                             statuses[key] = "completed"
 
-            ui["finished"] = (
-                "failed" if infrastructure_errors else "completed"
-            )
+                fatal_errors = [
+                    {
+                        "task_id": task_id,
+                        "repetition": repetition,
+                        "condition": condition,
+                        "failure_category": getattr(
+                            result.agent_result,
+                            "failure_category",
+                            None,
+                        ),
+                    }
+                    for (task_id, repetition, condition), result
+                    in results_by_job.items()
+                    if getattr(result, "fatal_error", False)
+                ]
+
+                experiment_failed = bool(
+                    infrastructure_errors or fatal_errors
+                )
+
+                ui["finished"] = (
+                    "failed" if experiment_failed else "completed"
+                )
 
     finally:
         ui["ended_at"] = monotonic()
+
 
     results = [
         results_by_job[(task.id, repetition, condition)]
@@ -721,7 +826,17 @@ def _run_experiment_tasks(
                 "run_id": result.run_id,
             })
 
-    summary = summarize_results(results)
+    summary = summarize_results(
+        results,
+        scheduled_runs=len(tasks) * repetitions,
+    )
+
+    for error in infrastructure_errors:
+        condition = error["condition"]
+        category = error["failure_category"]
+
+        categories = summary[condition]["invalid_observation_categories"]
+        categories[category] = categories.get(category, 0) + 1
 
     per_task = {}
 
@@ -731,12 +846,26 @@ def _run_experiment_tasks(
             for (task_id, _, _), result in results_by_job.items()
             if task_id == task.id
         ]
-        per_task[task.id] = summarize_results(task_results)
+        per_task[task.id] = summarize_results(
+            task_results,
+            scheduled_runs=repetitions,
+        )
+
+    for error in infrastructure_errors:
+        task_id = error["task_id"]
+        condition = error["condition"]
+        category = error["failure_category"]
+
+        if task_id not in per_task:
+            continue
+
+        categories = per_task[task_id][condition]["invalid_observation_categories"]
+        categories[category] = categories.get(category, 0) + 1
 
     experiment_record = {
         "experiment_id": experiment_id,
         "experiment_type": experiment_type,
-        "status": "failed" if infrastructure_errors else "completed",
+        "status": "failed" if experiment_failed else "completed",
         "manifest_file": str(manifest_file),
         "provider": provider,
         "model": adapter.model,
@@ -749,35 +878,34 @@ def _run_experiment_tasks(
         "runs": [
             {
                 "run_id": result.run_id,
-                "task_id": next(
-                    task.id
-                    for task, repetition, condition, _ in jobs
-                    if (
-                        task.id,
-                        repetition,
-                        condition,
-                    ) in results_by_job
-                    and results_by_job[
-                        (task.id, repetition, condition)
-                    ] is result
-                ),
+                "task_id": task_id,
                 "condition": result.condition,
                 "agent_success": result.agent_success,
                 "evaluation_passed": result.evaluation_passed,
                 "result_file": str(result.result_file),
                 "failure_category": getattr(
-                    result.agent_result,
-                    "failure_category",
-                    None,
+                    result.agent_result, "failure_category", None
                 ),
+                "observation_valid": getattr(
+                    result, "observation_valid", True
+                ),
+                "failure_stage": getattr(
+                    result, "failure_stage", None
+                ),
+                "evaluation_failure_category": getattr(
+                    result, "evaluation_failure_category", None
+                ),
+                "fatal_error": getattr(result, "fatal_error", False),
                 "end_to_end_success": (
                     result.agent_success
                     and result.evaluation_passed is True
                 ),
             }
-            for result in results
+            for (task_id, repetition, condition), result
+            in results_by_job.items()
         ],
         "infrastructure_errors": infrastructure_errors,
+        "fatal_errors": fatal_errors,
     }
 
     if experiment_type == "single":
@@ -795,6 +923,7 @@ def _run_experiment_tasks(
     manifest["status"] = experiment_record["status"]
     manifest["execution_order"] = execution_order
     manifest["infrastructure_errors"] = infrastructure_errors
+    manifest["fatal_errors"] = fatal_errors
     save_manifest()
 
     experiment_file = experiment_directory / "experiment.json"
@@ -803,11 +932,10 @@ def _run_experiment_tasks(
         encoding="utf-8",
     )
 
-    if infrastructure_errors:
+    if experiment_failed:
         raise RuntimeError(
-            f"Experiment encountered {len(infrastructure_errors)} "
-            "unexpected worker error(s). Partial results were saved to "
-            f"{experiment_file}"
+            "Experiment encountered fatal or unexpected worker errors. "
+            f"Partial results were saved to {experiment_file}"
         )
 
     return experiment_record
