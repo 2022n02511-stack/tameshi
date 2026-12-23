@@ -73,7 +73,6 @@ const by = c => agg(runs.filter(r => r.condition === c));
   return h("div", { class: "stack" }, validTasks.map(task => {
     const summary = obj(task.summary);
     const taskId = String(task.task_id ?? "unknown");
-
   const metrics = ["baseline", "skill", "control"].map(condition => {
     const item = obj(summary[condition]);
 
@@ -90,6 +89,54 @@ const by = c => agg(runs.filter(r => r.condition === c));
     );
   }));
 }
+function statisticalComparisonBlock(comparisonData) {
+  const comparison = obj(comparisonData);
+
+  if (comparison.status !== "available") {
+    return note(String(
+      comparison.unavailable_reason ??
+      "Statistical comparison data is unavailable."
+    ));
+  }
+
+  const entries = Object.entries(obj(comparison.comparisons));
+
+  if (!entries.length) {
+    return note("No comparison results are available.");
+  }
+
+  const display = value => value == null ? "N/A" : String(value);
+
+  return h("div", { class: "stack" },
+    h("p", {
+      text: `Method: ${display(comparison.method)} | ` +
+        `Confidence: ${display(comparison.confidence_level)} | ` +
+        `Bootstrap resamples: ${display(comparison.bootstrap_resamples)}`
+    }),
+    ...entries.map(([name, result]) => {
+      const r = obj(result);
+
+      return h("div", { class: "stack" },
+        h("b", { text: name.replace(/_/g, " ").toUpperCase() }),
+        rows([
+          ["Priority", display(r.priority)],
+          ["Comparator", display(r.comparator)],
+          ["Effect", `${display(r.effect_pp)} pp`],
+          ["95% confidence interval",
+            `[${display(r.ci_lower_pp)}, ${display(r.ci_upper_pp)}]`],
+          ["Verdict", display(r.verdict)],
+          ["Inference status", display(r.inference_status)],
+          ["Contributing tasks", display(r.contributing_tasks)],
+          ["Matched pairs", display(r.matched_pairs)],
+          ["Scheduled pairs", display(r.scheduled_pairs)],
+          ["Excluded pairs", display(r.excluded_pairs)],
+          ["Pair coverage", display(r.pair_coverage)]
+        ])
+      );
+    })
+  );
+}
+
 /* ---- run blocks ---- */
 function artifact(art, label) {
   if (!art || typeof art !== "object") return note(label + " not recorded.");
@@ -335,6 +382,12 @@ function renderExperiments() {
           ["record", String(obj(arts.experiment).status || "unknown")],
           ["manifest", String(obj(arts.manifest).status || "unknown")]]),
         taskSummaryBlock(s.tasks) || note("No per-task summaries recorded."),
+        section(
+          "statistical-comparison",
+          "Statistical comparison",
+          "Independent comparison calculated from this experiment's original artifact.",
+          statisticalComparisonBlock(item.statistical_comparison)
+        ),
         h("div", null, h("button", { class: "btn", type: "button", text: "view runs", onclick: () => showRuns(id) })),
         fold("Raw JSON", code(JSON.stringify(item, null, 2)))))));
   }

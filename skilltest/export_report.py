@@ -260,6 +260,39 @@ def build_run_report_export(runs_dir, run_id):
         "run": build_run_export(record, runs_dir),
     }
 
+def build_experiment_statistical_comparison(artifacts):
+    """Build statistical comparison from an experiment's canonical artifact."""
+    if not isinstance(artifacts, dict):
+        artifacts = {}
+
+    experiment_artifact = artifacts.get("experiment")
+    if not isinstance(experiment_artifact, dict):
+        experiment_artifact = {}
+
+    experiment_data = experiment_artifact.get("data")
+
+    if (
+        experiment_artifact.get("status") == "available"
+        and isinstance(experiment_data, dict)
+    ):
+        return build_statistical_comparison(experiment_data)
+
+    return {
+        "schema_version": 1,
+        "status": "unavailable",
+        "method": "hierarchical_paired_bootstrap",
+        "confidence_level": 0.95,
+        "bootstrap_resamples": 10_000,
+        "sampling_unit": "task",
+        "task_weighting": "equal",
+        "equivalence_margin_pp": None,
+        "unavailable_reason": (
+            "Original experiment artifact is missing or unreadable."
+        ),
+        "comparisons": {},
+    }
+
+
 
 
 def build_experiment_report_export(runs_dir, experiment_id):
@@ -907,11 +940,16 @@ def build_archive_export(runs_dir, provider=None, model=None):
     for experiment in archive["experiments"]:
         experiment_id = experiment["id"]
 
+        artifacts = load_experiment_artifacts(
+            root,
+            experiment_id,
+        )
+
         experiments.append({
             "summary": experiment,
-            "artifacts": load_experiment_artifacts(
-                root,
-                experiment_id,
+            "artifacts": artifacts,
+            "statistical_comparison": (
+                build_experiment_statistical_comparison(artifacts)
             ),
         })
 
@@ -1075,6 +1113,13 @@ def build_text_report(data):
                 "  TASK SUMMARIES",
                 *task_lines,
             ])
+
+        lines.extend([
+            "",
+            *_statistical_comparison_lines(
+                item.get("statistical_comparison")
+            ),
+        ])
 
     lines.extend([
         "",
