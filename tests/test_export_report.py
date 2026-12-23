@@ -3,6 +3,15 @@ import pytest
 from pathlib import Path
 import csv
 import skilltest.export_report as exporter
+from rich.console import Console
+
+from skilltest.archive_report import (
+    build_kpi_cards,
+    build_success_table,
+    build_observation_validity_table,
+    build_grouped_observation_table,
+    build_condition_summary,
+)
 
 
 def test_read_text_artifact_handles_missing_and_available(tmp_path):
@@ -2744,4 +2753,189 @@ def test_discover_archive_defaults_legacy_experiment_run_to_valid(
 
     archive = exporter.discover_archive(tmp_path)
 
-    assert archive["runs"]["run-1"]["observation_valid"] is True   
+    assert archive["runs"]["run-1"]["observation_valid"] is True
+
+def test_build_kpi_cards_shows_validity_counts():
+    summary = {
+        "runs": 12,
+        "valid_observations": 9,
+        "invalid_observations": 3,
+        "end_to_end": 7,
+        "end_to_end_evaluated": 9,
+        "total_tokens": 1500,
+    }
+
+    cards = build_kpi_cards(summary, 2, "blue")
+
+    rendered = Console(record=True, width=120)
+    for card in cards:
+        rendered.print(card)
+
+    output = rendered.export_text()
+
+    assert "Valid observations" in output
+    assert "Invalid observations" in output
+    assert "9" in output
+    assert "3" in output
+
+def test_build_success_table_includes_valid_observation_rate():
+    summary = {
+        "execution_successes": 7,
+        "execution_evaluated": 9,
+        "evaluation_passed": 8,
+        "evaluated": 9,
+        "end_to_end": 6,
+        "end_to_end_evaluated": 9,
+        "valid_observation_passes": 5,
+        "valid_observations": 7,
+    }
+
+    table = build_success_table(summary)
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "Valid observation E2E" in output
+    assert "5" in output
+    assert "7" in output
+    assert "71.4%" in output
+
+def test_build_observation_validity_table_shows_invalid_categories():
+    summary = {
+        "valid_observations": 8,
+        "invalid_observations": 2,
+        "valid_observation_passes": 6,
+        "valid_observation_pass_rate": 0.75,
+        "invalid_observation_categories": {
+            "timeout": 1,
+            "infrastructure_error": 1,
+        },
+    }
+
+    table = build_observation_validity_table(summary)
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "Valid observations" in output
+    assert "Invalid observations" in output
+    assert "75.0%" in output
+    assert "timeout" in output
+    assert "infrastructure_error" in output
+
+
+def test_build_observation_validity_table_handles_empty_archive():
+    summary = {
+        "valid_observations": 0,
+        "invalid_observations": 0,
+        "valid_observation_passes": 0,
+        "valid_observation_pass_rate": None,
+        "invalid_observation_categories": {},
+    }
+
+    table = build_observation_validity_table(summary)
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "N/A" in output
+    assert "0" in output
+
+def test_build_grouped_observation_table_shows_counts_and_rate():
+    groups = {
+        "groq": {
+            "observations": 10,
+            "valid_observations": 8,
+            "invalid_observations": 2,
+            "valid_observation_passes": 6,
+            "valid_observation_pass_rate": 0.75,
+        },
+        "gemini": {
+            "observations": 5,
+            "valid_observations": 5,
+            "invalid_observations": 0,
+            "valid_observation_passes": 4,
+            "valid_observation_pass_rate": 0.8,
+        },
+    }
+
+    table = build_grouped_observation_table(groups, "Provider")
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "Provider" in output
+    assert "Observations" in output
+    assert "Valid" in output
+    assert "Invalid" in output
+    assert "groq" in output
+    assert "gemini" in output
+    assert "75.0%" in output
+    assert "80.0%" in output
+
+
+def test_build_grouped_observation_table_handles_empty_groups():
+    table = build_grouped_observation_table({}, "Task")
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "No data" in output
+
+def test_build_condition_summary_separates_valid_and_invalid_runs():
+    runs = {
+        "run-1": {
+            "condition": "skill",
+            "observation_valid": True,
+            "agent_success": True,
+            "evaluation_passed": True,
+            "end_to_end_success": True,
+            "_total_tokens": 100,
+        },
+        "run-2": {
+            "condition": "skill",
+            "observation_valid": False,
+            "failure_category": "timeout",
+            "agent_success": False,
+            "_total_tokens": 50,
+        },
+        "run-3": {
+            "condition": "baseline",
+            "observation_valid": True,
+            "agent_success": False,
+            "evaluation_passed": True,
+            "end_to_end_success": False,
+            "_total_tokens": 75,
+        },
+        "run-4": {
+            "condition": "other",
+            "observation_valid": True,
+            "agent_success": True,
+            "evaluation_passed": True,
+            "end_to_end_success": True,
+            "_total_tokens": 25,
+        },
+    }
+
+    table = build_condition_summary(runs)
+
+    rendered = Console(record=True, width=140)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "Condition" in output
+    assert "Valid E2E pass rate" in output
+    assert "Skill" in output
+    assert "Baseline" in output
+    assert "other" in output
+
+    # Skill: 2 runs, 1 valid, 1 invalid, 100% valid pass rate.
+    assert "100.0%" in output
+
+    # Baseline: 1 valid observation, 0 successful.
+    assert "0.0%" in output

@@ -701,28 +701,20 @@ def rate_style(successes, total):
 # ------------------------------------------------------------
 
 def build_kpi_cards(summary, experiment_count, color):
-    e2e_total = summary["end_to_end_evaluated"]
-    e2e_successes = summary["end_to_end"]
-
-    e2e_style = (
-        f"bold {rate_style(e2e_successes, e2e_total)}"
-        if e2e_total else "bold white"
-    )
-
     items = [
         ("Recorded runs", str(summary["runs"]), "bold cyan", "bright_black"),
         ("Experiments", str(experiment_count), "bold white", "bright_black"),
         (
-            "E2E successes",
-            f"{e2e_successes}/{e2e_total}",
-            e2e_style,
-            "bright_black",
+            "Valid observations",
+            str(summary["valid_observations"]),
+            "bold green",
+            "green",
         ),
         (
-            "Total tokens",
-            format_tokens(summary["total_tokens"]),
-            "bold white",
-            color,
+            "Invalid observations",
+            str(summary["invalid_observations"]),
+            "bold red",
+            "red",
         ),
     ]
 
@@ -786,6 +778,11 @@ def build_success_table(summary):
             summary["end_to_end"],
             summary["end_to_end_evaluated"],
         ),
+        (
+            "Valid observation E2E",
+            summary["valid_observation_passes"],
+            summary["valid_observations"],
+        ),
     ]
 
     for label, successes, total in metrics:
@@ -806,60 +803,160 @@ def build_success_table(summary):
 
     return table
 
+def format_observation_group(group):
+    rate = group["valid_observation_pass_rate"]
+    return f"{rate * 100:.1f}%" if rate is not None else "N/A"
+
+
+def build_grouped_observation_table(groups, group_label):
+    table = make_table([
+        (group_label, {"style": "bold", "overflow": "fold"}),
+        ("Observations", {"justify": "right"}),
+        ("Valid", {"justify": "right"}),
+        ("Invalid", {"justify": "right"}),
+        ("Valid E2E pass rate", {"justify": "right"}),
+    ])
+
+    if not groups:
+        table.add_row("No data", "-", "-", "-", "N/A")
+        return table
+
+    for name, group in sorted(groups.items(), key=lambda item: str(item[0]).lower()):
+        rate = group["valid_observation_pass_rate"]
+        table.add_row(
+            str(name),
+            str(group["observations"]),
+            str(group["valid_observations"]),
+            str(group["invalid_observations"]),
+            Text(
+                format_observation_group(group),
+                style=rate_style(
+                    group["valid_observation_passes"],
+                    group["valid_observations"],
+                ),
+            ),
+        )
+
+    return table
+
+
+def build_observation_validity_table(summary):
+    table = make_table([
+        ("Metric", {"style": "bold"}),
+        ("Value", {"justify": "right"}),
+    ])
+
+    rate = summary["valid_observation_pass_rate"]
+
+    table.add_row("Valid observations", str(summary["valid_observations"]))
+    table.add_row("Invalid observations", str(summary["invalid_observations"]))
+    table.add_row(
+        "Valid observation E2E passes",
+        str(summary["valid_observation_passes"]),
+    )
+    table.add_row(
+        "Valid observation pass rate",
+        Text(
+            f"{rate * 100:.1f}%" if rate is not None else "N/A",
+            style=rate_style(
+                summary["valid_observation_passes"],
+                summary["valid_observations"],
+            ),
+        ),
+    )
+
+    categories = summary["invalid_observation_categories"]
+
+    if categories:
+        table.add_section()
+        table.add_row(
+            Text("Invalid categories", style="bold"),
+            "",
+        )
+        for category, count in sorted(categories.items()):
+            table.add_row(str(category), str(count))
+
+    return table
+
 
 def build_condition_summary(runs):
+    groups = {}
+
+    for record in runs.values():
+        condition = record.get("condition") or "Unknown"
+
+        group = groups.setdefault(condition, {
+            "observations": 0,
+            "valid_observations": 0,
+            "invalid_observations": 0,
+            "valid_observation_passes": 0,
+            "tokens": 0,
+        })
+
+        group["observations"] += 1
+
+        if record.get("observation_valid", True) is True:
+            group["valid_observations"] += 1
+            group["valid_observation_passes"] += (
+                end_to_end_outcome(record) is True
+            )
+        else:
+            group["invalid_observations"] += 1
+
+        tokens = record.get("_total_tokens")
+        if isinstance(tokens, (int, float)) and not isinstance(tokens, bool):
+            group["tokens"] += tokens
+
+    for group in groups.values():
+        denominator = group["valid_observations"]
+        group["valid_observation_pass_rate"] = (
+            group["valid_observation_passes"] / denominator
+            if denominator else None
+        )
+
     table = make_table([
         ("Condition", {"style": "bold"}),
         ("Runs", {"justify": "right"}),
-        ("Exec. success", {"justify": "right"}),
-        ("Eval. passed", {"justify": "right"}),
+        ("Valid", {"justify": "right"}),
+        ("Invalid", {"justify": "right"}),
+        ("Valid E2E pass rate", {"justify": "right"}),
         ("Tokens", {"justify": "right"}),
     ])
 
     for condition in CONDITIONS:
-        items = [
-            record for record in runs.values()
-            if record.get("condition") == condition
-        ]
-
-        execution = [
-            item for item in items
-            if isinstance(item.get("agent_success"), bool)
-        ]
-
-        execution_successes = sum(
-            item["agent_success"] is True for item in execution
-        )
-
-        evaluated = [
-            item for item in items
-            if isinstance(item.get("evaluation_passed"), bool)
-        ]
-
-        passed = sum(
-            item["evaluation_passed"] is True
-            for item in evaluated
-        )
-
-        tokens = sum(
-            item["_total_tokens"]
-            for item in items
-            if isinstance(item.get("_total_tokens"), (int, float))
-            and not isinstance(item.get("_total_tokens"), bool)
-        )
+        group = groups.pop(condition, None)
+        if group is None:
+            continue
 
         table.add_row(
             condition.capitalize(),
-            str(len(items)),
+            str(group["observations"]),
+            str(group["valid_observations"]),
+            str(group["invalid_observations"]),
             Text(
-                f"{execution_successes}/{len(execution)}",
-                style=rate_style(execution_successes, len(execution)),
+                format_observation_group(group),
+                style=rate_style(
+                    group["valid_observation_passes"],
+                    group["valid_observations"],
+                ),
             ),
+            format_tokens(group["tokens"]),
+        )
+
+    for condition, group in sorted(groups.items()):
+        table.add_row(
+            str(condition),
+            str(group["observations"]),
+            str(group["valid_observations"]),
+            str(group["invalid_observations"]),
             Text(
-                f"{passed}/{len(evaluated)}",
-                style=rate_style(passed, len(evaluated)),
+                format_observation_group(group),
+                style=rate_style(
+                    group["valid_observation_passes"],
+                    group["valid_observations"],
+                ),
             ),
-            format_tokens(tokens),
+            format_tokens(group["tokens"]),
         )
 
     return table
@@ -1165,6 +1262,36 @@ def display_archive_report(
         kpis,
         Text(""),
         section("Overall success rates", build_success_table(summary)),
+        section(
+            "Observation validity",
+            build_observation_validity_table(summary),
+        ),
+        grid_row(
+            console,
+            section(
+                "Provider breakdown",
+                build_grouped_observation_table(
+                    summary["by_provider"],
+                    "Provider",
+                ),
+            ),
+            section(
+                "Model breakdown",
+                build_grouped_observation_table(
+                    summary["by_model"],
+                    "Model",
+                ),
+            ),
+            narrow,
+            inner,
+        ),
+        section(
+            "Task breakdown",
+            build_grouped_observation_table(
+                summary["by_task"],
+                "Task",
+            ),
+        ),
         grid_row(console, tokens, failures, narrow, inner),
         section("Condition breakdown", build_condition_summary(runs)),
         section(
