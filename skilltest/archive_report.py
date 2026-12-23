@@ -315,6 +315,32 @@ def discover_archive(runs_dir, provider=None, model=None):
                     "_total_tokens": agent.get("total_tokens"),
                 }
 
+                # Experiment metadata is authoritative for fields that may
+                # not be present in older or incomplete result.json files.
+                metadata_fields = (
+                    "task_id",
+                    "repetition",
+                    "observation_valid",
+                    "failure_stage",
+                    "evaluation_failure_category",
+                    "fatal_error",
+                    "failure_category",
+                    "end_to_end_success",
+                )
+
+                for field in metadata_fields:
+                    if field in run and (
+                        field not in record or record[field] is None
+                    ):
+                        record[field] = run[field]
+
+                # Older experiments predate observation validity metadata.
+                record.setdefault("observation_valid", True)
+
+                # A malformed validity value must not be counted as valid.
+                if not isinstance(record["observation_valid"], bool):
+                    record["observation_valid"] = False
+
                 add_run(actual_run_id, record)
 
             experiment_tasks = (
@@ -497,24 +523,81 @@ def calculate_summary(runs):
             )
 
     durations = []
-
     for record in records:
         agent_result = record.get("agent_result")
+        if isinstance(agent_result, dict):
+            value = agent_result.get("duration_seconds")
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+            ):
+                durations.append(value)
 
-        if not isinstance(agent_result, dict):
-            continue
-
-        durations.append(
-            agent_result.get("duration_seconds")
-        )
-
-    durations = [
-        value for value in durations
-        if isinstance(value, (int, float))
-        and not isinstance(value, bool)
+    valid_records = [
+        record for record in records
+        if record.get("observation_valid", True) is True
     ]
 
+    invalid_records = [
+        record for record in records
+        if record.get("observation_valid", True) is not True
+    ]
+
+    valid_passes = sum(
+        end_to_end_outcome(record) is True
+        for record in valid_records
+    )
+
+    invalid_categories = {}
+    for record in invalid_records:
+        category = (
+            record.get("failure_category")
+            or record.get("evaluation_failure_category")
+            or record.get("failure_stage")
+            or "unknown"
+        )
+        invalid_categories[category] = (
+            invalid_categories.get(category, 0) + 1
+        )
+
+    def grouped_summary(field):
+        groups = {}
+
+        for record in records:
+            value = record.get(field)
+            if value is None or value == "":
+                value = "Unknown"
+
+            group = groups.setdefault(value, {
+                "observations": 0,
+                "valid_observations": 0,
+                "invalid_observations": 0,
+                "valid_observation_passes": 0,
+            })
+
+            group["observations"] += 1
+
+            if record.get("observation_valid", True) is True:
+                group["valid_observations"] += 1
+                group["valid_observation_passes"] += (
+                    end_to_end_outcome(record) is True
+                )
+            else:
+                group["invalid_observations"] += 1
+
+        for group in groups.values():
+            denominator = group["valid_observations"]
+            group["valid_observation_pass_rate"] = (
+                group["valid_observation_passes"] / denominator
+                if denominator else None
+            )
+
+        return groups
+
+    valid_count = len(valid_records)
+
     return {
+        # Existing fields: preserve their original meanings.
         "runs": len(records),
         "execution_successes": sum(
             outcome is True for outcome in execution_outcomes
@@ -532,6 +615,21 @@ def calculate_summary(runs):
         "average_duration": (
             sum(durations) / len(durations) if durations else None
         ),
+
+        # New validity-aware archive metrics.
+        "valid_observations": valid_count,
+        "invalid_observations": len(invalid_records),
+        "valid_observation_passes": valid_passes,
+        "valid_observation_pass_rate": (
+            valid_passes / valid_count if valid_count else None
+        ),
+        "invalid_observation_categories": invalid_categories,
+
+        # Descriptive breakdowns, not statistical comparisons.
+        "by_condition": grouped_summary("condition"),
+        "by_provider": grouped_summary("provider"),
+        "by_model": grouped_summary("model"),
+        "by_task": grouped_summary("task_id"),
     }
 
 

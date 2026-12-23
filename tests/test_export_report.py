@@ -2532,3 +2532,216 @@ def test_build_experiment_report_export_without_readable_artifact(
     assert comparison["sampling_unit"] == "task"
     assert comparison["task_weighting"] == "equal"
     assert result["artifacts"]["experiment"]["status"] == artifact_status
+
+def test_calculate_summary_separates_valid_and_invalid_observations():
+    runs = {
+        "run-1": {
+            "observation_valid": True,
+            "end_to_end_success": True,
+            "condition": "skill",
+            "provider": "groq",
+            "model": "model-a",
+            "task_id": "task-a",
+        },
+        "run-2": {
+            "observation_valid": True,
+            "end_to_end_success": False,
+            "condition": "skill",
+            "provider": "groq",
+            "model": "model-a",
+            "task_id": "task-a",
+        },
+        "run-3": {
+            "observation_valid": False,
+            "end_to_end_success": False,
+            "failure_category": "timeout",
+            "condition": "control",
+            "provider": "gemini",
+            "model": "model-b",
+            "task_id": "task-b",
+        },
+    }
+
+    summary = exporter.calculate_summary(runs)
+
+    assert summary["valid_observations"] == 2
+    assert summary["invalid_observations"] == 1
+    assert summary["valid_observation_passes"] == 1
+    assert summary["valid_observation_pass_rate"] == 0.5
+    assert summary["invalid_observation_categories"] == {
+        "timeout": 1,
+    }
+
+
+def test_calculate_summary_defaults_legacy_runs_to_valid():
+    summary = exporter.calculate_summary({
+        "run-1": {
+            "end_to_end_success": True,
+        },
+        "run-2": {
+            "end_to_end_success": False,
+        },
+    })
+
+    assert summary["valid_observations"] == 2
+    assert summary["invalid_observations"] == 0
+    assert summary["valid_observation_passes"] == 1
+    assert summary["valid_observation_pass_rate"] == 0.5
+
+
+def test_calculate_summary_handles_unknown_valid_end_to_end_outcome():
+    summary = exporter.calculate_summary({
+        "run-1": {
+            "observation_valid": True,
+            "agent_success": None,
+            "evaluation_passed": None,
+        },
+        "run-2": {
+            "observation_valid": False,
+            "failure_category": "infrastructure",
+        },
+    })
+
+    assert summary["valid_observations"] == 1
+    assert summary["invalid_observations"] == 1
+    assert summary["valid_observation_passes"] == 0
+    assert summary["valid_observation_pass_rate"] == 0.0
+
+
+def test_calculate_summary_groups_observations():
+    summary = exporter.calculate_summary({
+        "run-1": {
+            "observation_valid": True,
+            "end_to_end_success": True,
+            "condition": "skill",
+            "provider": "groq",
+            "model": "model-a",
+            "task_id": "task-a",
+        },
+        "run-2": {
+            "observation_valid": False,
+            "failure_category": "timeout",
+            "condition": "skill",
+            "provider": "groq",
+            "model": "model-a",
+            "task_id": "task-a",
+        },
+        "run-3": {
+            "observation_valid": True,
+            "end_to_end_success": False,
+            "condition": "control",
+            "provider": "gemini",
+            "model": "model-b",
+            "task_id": "task-b",
+        },
+    })
+
+    skill = summary["by_condition"]["skill"]
+
+    assert skill["observations"] == 2
+    assert skill["valid_observations"] == 1
+    assert skill["invalid_observations"] == 1
+    assert skill["valid_observation_passes"] == 1
+    assert skill["valid_observation_pass_rate"] == 1.0
+
+    assert summary["by_provider"]["groq"]["observations"] == 2
+    assert summary["by_model"]["model-b"]["observations"] == 1
+    assert summary["by_task"]["task-a"]["observations"] == 2
+
+
+def test_calculate_summary_groups_missing_metadata_as_unknown():
+    summary = exporter.calculate_summary({
+        "run-1": {
+            "observation_valid": True,
+            "end_to_end_success": True,
+        },
+    })
+
+    assert summary["by_condition"]["Unknown"]["observations"] == 1
+    assert summary["by_provider"]["Unknown"]["observations"] == 1
+    assert summary["by_model"]["Unknown"]["observations"] == 1
+    assert summary["by_task"]["Unknown"]["observations"] == 1
+
+
+def test_calculate_summary_empty_archive():
+    summary = exporter.calculate_summary({})
+
+    assert summary["runs"] == 0
+    assert summary["valid_observations"] == 0
+    assert summary["invalid_observations"] == 0
+    assert summary["valid_observation_passes"] == 0
+    assert summary["valid_observation_pass_rate"] is None
+    assert summary["invalid_observation_categories"] == {}
+    assert summary["by_condition"] == {}
+    assert summary["by_provider"] == {}
+    assert summary["by_model"] == {}
+    assert summary["by_task"] == {}
+
+def test_discover_archive_merges_experiment_run_metadata(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    result_dir = experiment_dir / "runs" / "run-1"
+    result_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [{
+                "run_id": "run-1",
+                "task_id": "task-a",
+                "repetition": 2,
+                "observation_valid": False,
+                "failure_stage": "execution",
+                "evaluation_failure_category": "timeout",
+                "fatal_error": True,
+                "failure_category": "infrastructure",
+                "end_to_end_success": False,
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    (result_dir / "result.json").write_text(
+        json.dumps({
+            "run_id": "run-1",
+            "agent_success": None,
+            "evaluation_passed": None,
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+    record = archive["runs"]["run-1"]
+
+    assert record["task_id"] == "task-a"
+    assert record["repetition"] == 2
+    assert record["observation_valid"] is False
+    assert record["failure_stage"] == "execution"
+    assert record["evaluation_failure_category"] == "timeout"
+    assert record["fatal_error"] is True
+    assert record["failure_category"] == "infrastructure"
+    assert record["end_to_end_success"] is False
+
+
+def test_discover_archive_defaults_legacy_experiment_run_to_valid(
+    tmp_path,
+):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    result_dir = experiment_dir / "runs" / "run-1"
+    result_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [{"run_id": "run-1"}],
+        }),
+        encoding="utf-8",
+    )
+
+    (result_dir / "result.json").write_text(
+        json.dumps({"run_id": "run-1"}),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    assert archive["runs"]["run-1"]["observation_valid"] is True   
