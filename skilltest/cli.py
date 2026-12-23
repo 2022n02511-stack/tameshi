@@ -307,7 +307,10 @@ def _main():
 
     if args.command == "reports":
         if args.reports_command == "list":
-            reports = discover_reports(args.runs_dir)
+            reports = filter_reports(
+                discover_reports(args.runs_dir),
+                report_type=args.report_type,
+            )
 
             reports = [
                 report for report in reports
