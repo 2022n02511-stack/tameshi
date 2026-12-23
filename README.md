@@ -145,15 +145,19 @@ Negative values are rejected.
 
 ## Experiments
 
-Tameshi supports experiments with three conditions:
+Tameshi provides a repeated experiment suite for evaluating the effect of skills and controls on AI agent performance.
+
+### Experiment conditions
+
+Each experiment can evaluate three conditions:
 
 - **Baseline:** The agent runs without an additional skill or control document.
 - **Skill:** The agent runs with the supplied skill document.
 - **Control:** The agent runs with the supplied control document.
 
-Each condition is repeated to help evaluate consistency.
+Experiments support multiple tasks and repeated trials, allowing comparisons across different task types rather than relying on a single execution.
 
-Run an experiment:
+### Run an experiment
 
 ```bash
 tameshi \
@@ -176,6 +180,57 @@ tameshi --provider groq --model YOUR_MODEL_ID \
 ```
 
 Both `--skill` and `--control` are required when using `--experiment`.
+
+Each experiment records its configuration, execution order, run identifiers, individual results, and summary artifacts. This makes experiment results auditable and reproducible.
+
+## Statistical comparison engine
+
+Tameshi includes a paired statistical comparison engine for analyzing experiment results.
+
+Rather than comparing unrelated aggregate success rates, it matches observations by task and repetition across experimental conditions.
+
+### Comparisons
+
+The engine performs two comparisons:
+
+- **Skill vs. Control:** The primary comparison, measuring the effect of adding the skill relative to the control condition.
+- **Skill vs. Baseline:** The secondary comparison, measuring the effect of adding the skill relative to the baseline condition.
+
+### Statistical methodology
+
+The comparison engine uses a hierarchical paired bootstrap:
+
+1. Matches valid observations by task and repetition.
+2. Calculates paired differences in end-to-end success.
+3. Resamples tasks, followed by paired repetitions within each sampled task.
+4. Calculates confidence intervals for the estimated effect.
+
+The default statistical configuration uses:
+
+- 95% confidence intervals.
+- 10,000 bootstrap resamples.
+- Tasks as the sampling unit.
+- Equal weighting across tasks.
+- Effects reported in percentage points.
+
+### Interpreting results
+
+Experiment reports include:
+
+- **Effect size:** Estimated difference in success rate, expressed in percentage points.
+- **Confidence interval:** Bootstrap interval around the estimated effect.
+- **Verdict:** Statistical interpretation of the comparison.
+- **Matched pairs:** Number of valid task-repetition pairs.
+- **Pair coverage:** Proportion of scheduled pairs successfully matched.
+- **Exclusions:** Reasons observations could not be included in the comparison.
+
+Comparisons with insufficient matched observations are reported as inconclusive. Missing or invalid observations are not silently treated as failures.
+
+### Statistical reporting scope
+
+Statistical comparisons are calculated independently for each experiment. Tameshi does not pool unrelated experiments into a single statistical verdict.
+
+The global archive provides descriptive aggregate statistics, while individual experiment reports and exports retain their own statistical comparisons.
 
 ## Reports and archives
 
