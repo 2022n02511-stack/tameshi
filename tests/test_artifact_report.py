@@ -457,3 +457,39 @@ def test_statistical_comparison_panel_handles_malformed_nested_data(monkeypatch)
     assert "Skill Vs Control" in output
     assert "task-a" in output
     assert "N/A" in output
+
+def test_display_experiment_artifacts_summary_only(tmp_path):
+    from io import StringIO
+    from rich.console import Console
+
+    runs_dir = tmp_path / "runs"
+    experiment_dir = runs_dir / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    experiment = {
+        "id": "exp-1",
+        "runs": [
+            {"id": "run-1"},
+        ],
+    }
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps(experiment),
+        encoding="utf-8",
+    )
+
+    output = StringIO()
+    console = Console(file=output, width=120)
+
+    result = display_experiment_artifacts(
+        runs_dir=runs_dir,
+        experiment_id="exp-1",
+        console=console,
+        summary_only=True,
+    )
+
+    rendered = output.getvalue()
+
+    assert "SKILLTEST EXPERIMENT AUDIT" in rendered
+    assert "INDIVIDUAL RUN" not in rendered
+    assert result["id"] == "exp-1"

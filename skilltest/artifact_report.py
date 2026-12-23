@@ -776,6 +776,7 @@ def display_experiment_artifacts(
     experiment_id,
     console=None,
     full=False,
+    summary_only=False,
 ):
     console = console or Console()
 
@@ -867,6 +868,9 @@ def display_experiment_artifacts(
             padding=(1, 2),
         )
     )
+
+    if summary_only:
+        return experiment
 
     runs = experiment.get("runs", [])
     if not isinstance(runs, list):

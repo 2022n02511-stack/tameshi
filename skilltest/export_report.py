@@ -1200,13 +1200,14 @@ def export_txt_report(
 
 
 
+
 def export_csv_report(
     runs_dir,
     provider=None,
     model=None,
     output_path=None,
 ):
-    """Export individual benchmark runs as CSV rows."""
+    """Export archive runs and experiment statistical comparisons as CSV."""
     root = Path(runs_dir)
 
     if output_path is None:
@@ -1229,7 +1230,13 @@ def export_csv_report(
     if not isinstance(runs, list):
         runs = []
 
+    experiments = data.get("experiments")
+    if not isinstance(experiments, list):
+        experiments = []
+
     fieldnames = [
+        "record_type",
+        "experiment_id",
         "run_id",
         "task_id",
         "provider",
@@ -1243,6 +1250,25 @@ def export_csv_report(
         "total_tokens",
         "duration_seconds",
         "failure_category",
+        "comparison_name",
+        "priority",
+        "comparator",
+        "comparison_status",
+        "method",
+        "confidence_level",
+        "effect_pp",
+        "ci_lower_pp",
+        "ci_upper_pp",
+        "verdict",
+        "inference_status",
+        "contributing_tasks",
+        "matched_pairs",
+        "scheduled_pairs",
+        "excluded_pairs",
+        "pair_coverage",
+        "condition_coverage",
+        "exclusions_by_reason",
+        "unavailable_reason",
     ]
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1258,6 +1284,7 @@ def export_csv_report(
         )
         writer.writeheader()
 
+        # Preserve the existing run-level records.
         for item in runs:
             if not isinstance(item, dict):
                 item = {}
@@ -1271,6 +1298,7 @@ def export_csv_report(
                 agent_result = {}
 
             writer.writerow({
+                "record_type": "run",
                 "run_id": record.get("run_id"),
                 "task_id": record.get("task_id"),
                 "provider": record.get("provider"),
@@ -1289,4 +1317,81 @@ def export_csv_report(
                 ),
             })
 
+        # Add independent statistical comparison rows per experiment.
+        for item in experiments:
+            if not isinstance(item, dict):
+                continue
+
+            summary = item.get("summary")
+            if not isinstance(summary, dict):
+                summary = {}
+
+            experiment_id = summary.get("id") or item.get("id")
+
+            comparison_data = item.get("statistical_comparison")
+            if not isinstance(comparison_data, dict):
+                comparison_data = {
+                    "status": "unavailable",
+                    "unavailable_reason": (
+                        "Statistical comparison data is missing."
+                    ),
+                }
+
+            comparisons = comparison_data.get("comparisons")
+            if not isinstance(comparisons, dict):
+                comparisons = {}
+
+            common_fields = {
+                "record_type": "statistical_comparison",
+                "experiment_id": experiment_id,
+                "comparison_status": comparison_data.get(
+                    "status", "unavailable"
+                ),
+                "method": comparison_data.get("method"),
+                "confidence_level": comparison_data.get(
+                    "confidence_level"
+                ),
+                "unavailable_reason": comparison_data.get(
+                    "unavailable_reason"
+                ),
+            }
+
+            if comparison_data.get("status") != "available":
+                writer.writerow(common_fields)
+                continue
+
+            for name, comparison in comparisons.items():
+                if not isinstance(comparison, dict):
+                    continue
+
+                writer.writerow({
+                    **common_fields,
+                    "comparison_name": name,
+                    "priority": comparison.get("priority"),
+                    "comparator": comparison.get("comparator"),
+                    "effect_pp": comparison.get("effect_pp"),
+                    "ci_lower_pp": comparison.get("ci_lower_pp"),
+                    "ci_upper_pp": comparison.get("ci_upper_pp"),
+                    "verdict": comparison.get("verdict"),
+                    "inference_status": comparison.get(
+                        "inference_status"
+                    ),
+                    "contributing_tasks": comparison.get(
+                        "contributing_tasks"
+                    ),
+                    "matched_pairs": comparison.get("matched_pairs"),
+                    "scheduled_pairs": comparison.get("scheduled_pairs"),
+                    "excluded_pairs": comparison.get("excluded_pairs"),
+                    "pair_coverage": comparison.get("pair_coverage"),
+                    "condition_coverage": json.dumps(
+                        comparison.get("condition_coverage", {}),
+                        ensure_ascii=False,
+                    ),
+                    "exclusions_by_reason": json.dumps(
+                        comparison.get("exclusions_by_reason", {}),
+                        ensure_ascii=False,
+                    ),
+                })
+
     return output_path
+
