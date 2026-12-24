@@ -328,6 +328,25 @@ A successful exit code (`0`) means the experiment completed and the statistical 
 
 See the [CLI reference](docs/cli-reference.md) for all options and exit-code details.
 
+### Request-rate limiting
+
+Tameshi supports optional request-rate limiting to help manage provider API quotas during experiments.
+
+Use `--rate-limit` to enable pacing. The default is 15 requests per minute; customize it with `--rate-limit-rpm N`. For example:
+
+```bash
+tameshi check-skill \
+  --skill ./skills/my-skill \
+  --control ./controls/my-control \
+  --suite ./tasks \
+  --provider groq \
+  --model openai/gpt-oss-20b \
+  --rate-limit \
+  --rate-limit-rpm 5
+```
+
+Rate limiting is disabled by default for `check-skill`. See the [provider documentation](docs/providers.md) for details.
+
 ## Reports and archives
 
 ### View the global archive

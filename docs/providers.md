@@ -96,6 +96,40 @@ tameshi --provider groq --model openai/gpt-oss-20b --task hello_world
 
 The `--task` argument accepts a built-in task name or a path to a task directory.
 
+## Request-Rate Limiting
+
+Tameshi supports request-rate limiting to help manage provider API rate limits during benchmarks and experiments.
+
+### How it works
+
+- Rate limiting controls how frequently API requests are started.
+- A shared, thread-safe limiter is used across adapter instances for the same provider.
+- All five supported providers use the limiter: Groq, Gemini, OpenAI, Claude, and Mistral.
+- API retries are also paced by the limiter.
+- Model-listing requests (`list_models`) are not paced.
+
+The minimum interval between request starts is calculated as:
+
+\[
+\text{Interval (seconds)} = \frac{60}{\text{Requests per minute}}
+\]
+
+For example:
+- 15 RPM: at least 4 seconds between request starts.
+- 5 RPM: at least 12 seconds between request starts.
+
+### CLI options
+
+| Option | Description |
+|---|---|
+| `--rate-limit` | Enable request-rate limiting. |
+| `--no-rate-limit` | Disable request-rate limiting. |
+| `--rate-limit-rpm N` | Set the maximum request-start rate. Requires `--rate-limit`. |
+
+The default rate when explicitly enabled is 15 RPM. Rate limiting is disabled by default for `check-skill`, but can be enabled with `--rate-limit`.
+
+Request pacing helps manage request-per-minute limits. It does not guarantee compliance with token-per-minute, daily, or other provider quotas.
+
 ## Troubleshooting
 
 **Missing API key**

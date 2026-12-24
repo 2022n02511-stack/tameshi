@@ -215,6 +215,14 @@ Do not assume these are the only possible resources. Custom tasks, skills, and c
 
 ---
 
+### Rate limiting
+- Shared, thread-safe request-rate limiter implemented across all five providers.
+- API retries are paced; `list_models` requests are not.
+- Configurable through `--rate-limit` and `--rate-limit-rpm`.
+- Default when enabled: 15 RPM.
+- `check-skill` rate limiting is disabled by default.
+- Rate-limiting behavior documented in README.md, docs/cli-reference.md, and docs/providers.md.
+
 ## 5. Providers and models
 
 Supported provider identifiers:

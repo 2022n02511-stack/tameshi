@@ -157,6 +157,30 @@ tameshi check-skill [OPTIONS]
 | `--rate-limit-rpm N` | 15 when enabled | Maximum request rate in requests per minute. Requires `--rate-limit`. |
 | `--runs-dir PATH` | Default runs directory | Directory used to store experiment results. |
 
+#### Request-rate limiting
+
+Request-rate limiting controls how frequently Tameshi starts provider API requests.
+
+- `--rate-limit` enables request pacing.
+- `--rate-limit-rpm N` sets the maximum request rate.
+- If enabled without an explicit RPM value, the default is 15 RPM.
+- `--rate-limit-rpm` requires `--rate-limit`.
+- Rate limiting is disabled by default for `check-skill`.
+
+Tameshi uses a shared, thread-safe limiter across adapter instances for the same provider. This prevents concurrent runs from independently exceeding the configured request-start rate.
+
+API retries are also subject to pacing.
+
+The interval between request starts is calculated as:
+
+\[
+\text{Interval (seconds)} = \frac{60}{\text{RPM}}
+\]
+
+For example, 15 RPM results in a minimum 4-second interval between request starts, while 5 RPM results in 12 seconds.
+
+Pacing controls request-start frequency; it does not guarantee that provider token-per-minute or daily quotas will not be exceeded.
+
 ### Evaluate a skill on one task
 
 ```bash
