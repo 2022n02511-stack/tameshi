@@ -488,7 +488,7 @@ def _main(debug=False):
                 raise
             parser.error(format_cli_error(error))
 
-        display_agents_startup(version="0.1.3")    
+        display_agents_startup(version="0.2.0")    
 
         console = Console()
 

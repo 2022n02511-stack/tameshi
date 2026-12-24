@@ -142,7 +142,7 @@ def build_commands():
     return Group(*lines)
 
 
-def display_agents_startup(version="0.1.3"):
+def display_agents_startup(version="0.2.0"):
     grid = build_grid()
     logo_w = (len(grid[0]) + 1) * PIXEL
     logo_h = len(grid) + 1  # letter rows plus the shadow row
