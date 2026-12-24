@@ -870,6 +870,11 @@ python -m pytest
 
 Provider adapter tests use mocked SDK calls, so the test suite does not require live provider API keys.
 
+## Development context
+
+See [CONTEXT.md](CONTEXT.md) for project architecture, design decisions,
+implementation history, development conventions, and outstanding work.
+
 # CLI reference
 
 ## `tameshi`
