@@ -183,6 +183,58 @@ Both `--skill` and `--control` are required when using `--experiment`.
 
 Each experiment records its configuration, execution order, run identifiers, individual results, and summary artifacts. This makes experiment results auditable and reproducible.
 
+### Run a multi-task suite
+
+Tameshi can run a controlled experiment across multiple benchmark tasks using a suite directory.
+
+A suite contains one subdirectory per task:
+
+```text
+my-suite/
+├── hello_world/
+│   ├── task.json
+│   ├── setup/
+│   └── tests/
+├── buggy_calculator/
+│   ├── task.json
+│   ├── setup/
+│   └── tests/
+└── transaction_processor/
+    ├── task.json
+    ├── setup/
+    └── tests/
+```
+
+Run the suite as an experiment:
+
+```bash
+tameshi \
+  --provider groq \
+  --model YOUR_MODEL_ID \
+  --experiment \
+  --suite ./my-suite \
+  --skill path/to/SKILL.md \
+  --control path/to/control.md \
+  --repetitions 5
+```
+
+The suite loader discovers task directories and records task metadata and file hashes for experiment reproducibility.
+
+Use `--max-runs` to limit the total number of scheduled runs:
+
+```bash
+tameshi \
+  --provider groq \
+  --model YOUR_MODEL_ID \
+  --experiment \
+  --suite ./my-suite \
+  --skill path/to/SKILL.md \
+  --control path/to/control.md \
+  --max-runs 30
+```
+
+`--suite` requires `--experiment` and cannot be combined with `--task`.
+
 ## Statistical comparison engine
 
 Tameshi includes a paired statistical comparison engine for analyzing experiment results.
@@ -225,6 +277,16 @@ Experiment reports include:
 - **Exclusions:** Reasons observations could not be included in the comparison.
 
 Comparisons with insufficient matched observations are reported as inconclusive. Missing or invalid observations are not silently treated as failures.
+
+The comparison verdict is based on the 95% confidence interval:
+
+- **Helped:** The entire interval is above zero.
+- **Hurt:** The entire interval is below zero.
+- **Inconclusive:** The interval includes zero, or the available observations are insufficient.
+
+At least 10 contributing tasks are required to produce an inferential confidence interval. With fewer than 10 tasks, Tameshi can report the estimated effect but does not produce an inferential confidence interval.
+
+If no valid matched pairs are available, the effect and confidence interval are unavailable.
 
 ### Statistical reporting scope
 
@@ -363,6 +425,16 @@ Use `--full` to include complete prompts, responses, and tool arguments:
 ```bash
 tameshi --run-details RUN_ID --full
 ```
+
+View an experiment audit without listing individual run details:
+
+```bash
+tameshi reports show EXPERIMENT_ID \
+  --type benchmark_experiment \
+  --summary-only
+```
+
+This provides a compact experiment-level view, including its configuration, condition summaries, and statistical comparison.
 
 ## Run storage
 
@@ -825,6 +897,10 @@ tameshi --help
 | `--experiment-details` | Inspect an experiment's artifacts |
 | `--run-details` | Inspect an individual run's artifacts |
 | `--full` | Include full prompts, responses, and tool arguments in artifact reports |
+| `--suite` | Directory containing multiple benchmark tasks for an experiment |
+| `--parallel` | Maximum number of concurrently executing runs |
+| `--max-runs` | Maximum total number of scheduled experiment runs |
+| `--provider-limit` | Maximum simultaneous runs for the selected provider |
 
 ## `tameshi-agents`
 
@@ -852,6 +928,13 @@ tameshi-agents --help
 | `--provider-limit` | Limit concurrent agents for a provider; can be repeated |
 | `--output` | Set an output path for configuration, comparison, or report exports |
 | `--format` | Select an orchestration report export format |
+
+For more details, see:
+
+- [Benchmarking guide](docs/benchmarking.md)
+- [Reports guide](docs/reports.md)
+- [Statistical methodology](docs/statistical-methodology.md)
+- [CLI reference](docs/cli-reference.md)
 
 # License
 

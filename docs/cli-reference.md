@@ -20,25 +20,27 @@ tameshi [OPTIONS]
 | Option | Description |
 |---|---|
 | `--version` | Display the installed Tameshi version. |
-| `--debug` | Enable debug output. |
+| `--debug` | Show full error tracebacks for debugging. |
 | `--provider PROVIDER` | Select a provider: `groq`, `gemini`, `openai`, `claude`, or `mistral`. |
 | `--task TASK` | Select a built-in task ID or custom task directory. |
+| `--suite SUITE` | Select a directory containing multiple benchmark tasks. |
 | `--model MODEL` | Select the model to use. |
-| `--max-tool-calls N` | Set the maximum tool calls per agent. Default: 10. Use `0` to disable tool calls. |
-| `--runs-dir PATH` | Set the directory used to store benchmark results. |
-| `--list-models` | List supported provider models. |
-| `--usage` | Display token usage information. |
-| `--archive` | Display archived benchmark results. |
+| `--max-tool-calls N` | Set the maximum tool calls per run. Default: 10. Use `0` to disable tools. |
+| `--runs-dir PATH` | Set the directory used to store benchmark runs and reports. |
+| `--list-models` | List available models for the selected provider. |
+| `--usage` | Display historical usage for the selected provider and model. |
+| `--archive` | Display the global archive report. |
 | `--export FORMAT` | Export archive data as `json`, `html`, `txt`, or `csv`. |
-| `--experiment` | Run a controlled benchmark experiment. |
-| `--repetitions N` | Set the number of experiment repetitions. |
-| `--parallel N` | Set experiment parallelism. |
-| `--provider-limit PROVIDER=LIMIT` | Limit concurrent requests for a provider. |
-| `--skill SKILL` | Select a skill to evaluate. |
-| `--control CONTROL` | Select a control condition. |
-| `--experiment-details ID` | Display details for an experiment. |
-| `--run-details ID` | Display details for an individual run. |
-| `--full` | Include full artifact details where supported. |
+| `--experiment` | Run a baseline/skill/control experiment. |
+| `--repetitions N` | Set the number of repetitions per experiment condition. |
+| `--parallel N` | Set maximum concurrent experiment runs. Default: 1. |
+| `--max-runs N` | Set the maximum total scheduled runs in an experiment. |
+| `--provider-limit N` | Limit simultaneous runs for the selected provider. |
+| `--skill SKILL` | Select a built-in skill or path to a skill document. |
+| `--control CONTROL` | Select a built-in control or path to a control document. |
+| `--experiment-details ID` | Display the complete artifact report for an experiment. |
+| `--run-details ID` | Display the complete artifact report for an individual run. |
+| `--full` | Display complete prompts, responses, and tool arguments. |
 
 ### Running a benchmark
 
@@ -143,8 +145,6 @@ Filter by report type:
 ```bash
 tameshi reports list --type benchmark_run
 tameshi reports list --type benchmark_experiment
-tameshi reports list --type analysis
-tameshi reports list --type orchestration
 ```
 
 Use a custom results directory:
@@ -172,7 +172,34 @@ Display full artifact details:
 tameshi reports show REPORT_ID --full
 ```
 
+Display an experiment audit without individual run details:
+
+```bash
+tameshi reports show EXPERIMENT_ID --summary-only
+```
+
 The `show` command supports individual benchmark runs and experiments.
+
+#### Statistical comparison results
+
+Experiment reports include two statistical comparisons:
+
+- **Skill vs control** — the primary comparison.
+- **Skill vs baseline** — the secondary comparison.
+
+When sufficient evidence is available, results include:
+
+- Estimated effect in percentage points.
+- A 95% confidence interval.
+- A verdict: `helped`, `hurt`, or `inconclusive`.
+- Matched-pair coverage and contributing tasks.
+- Excluded observations and their reasons.
+
+The comparison uses paired task/repetition observations and hierarchical paired bootstrap inference. Missing, invalid, duplicate, and infrastructure-failed observations are accounted for rather than automatically treated as failures.
+
+A comparison may be inconclusive when there are no valid matched pairs, insufficient contributing tasks, or a confidence interval that includes zero.
+
+See [Statistical Comparison Methodology](statistical-methodology.md) for the detailed method, assumptions, and limitations.
 
 ### Export reports
 
@@ -204,10 +231,12 @@ Supported formats depend on the report type:
 
 | Report type | Supported formats |
 |---|---|
-| `benchmark_run` | JSON |
-| `benchmark_experiment` | JSON |
+| `benchmark_run` | JSON, HTML, TXT, CSV |
+| `benchmark_experiment` | JSON, HTML, TXT, CSV |
 | `archive` | JSON, HTML, TXT, CSV |
 | `comparison` | CSV |
+
+Benchmark experiment exports include statistical comparison results when available.
 
 Specify an output path:
 
