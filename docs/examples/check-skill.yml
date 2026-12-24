@@ -1,0 +1,51 @@
+name: Check Skill Effectiveness
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate-skill:
+    name: Evaluate skill against control
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Tameshi
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+
+      - name: Evaluate skill
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          tameshi check-skill \
+            --skill ./skilltest/resources/skills/python-debugging/SKILL.md \
+            --control ./skilltest/resources/controls/python-debugging/reference.md \
+            --suite ./skilltest/resources/tasks \
+            --provider groq \
+            --model openai/gpt-oss-20b \
+            --repetitions 3 \
+            --parallel 1 \
+            --rate-limit \
+            --rate-limit-rpm 5 \
+            --runs-dir ./.tameshi/runs
+
+      - name: Upload experiment results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tameshi-experiment-results
+          path: ./.tameshi/runs/
+          if-no-files-found: ignore
+          retention-days: 14

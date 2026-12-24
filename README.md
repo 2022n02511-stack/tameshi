@@ -324,6 +324,8 @@ The command uses the skill-versus-control comparison as its primary measure. Sta
 
 The command is suitable for automation in GitHub Actions and other CI systems. Configure your provider API key as a CI secret, then invoke `tameshi check-skill` in your workflow.
 
+See the [GitHub Actions workflow example](docs/examples/check-skill.yml) for a ready-to-adapt configuration.
+
 A successful exit code (`0`) means the experiment completed and the statistical comparison supports **HELPED**. A hurt, inconclusive, or unavailable result returns a non-zero exit code, allowing CI to flag the evaluation.
 
 See the [CLI reference](docs/cli-reference.md) for all options and exit-code details.
