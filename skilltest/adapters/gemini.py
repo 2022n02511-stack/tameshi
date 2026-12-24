@@ -93,6 +93,7 @@ class GeminiAdapter:
         self.client = genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(
+                timeout=15000,
                 retry_options=types.HttpRetryOptions(
                     attempts=1,
                 ),
