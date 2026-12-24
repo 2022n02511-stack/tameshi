@@ -1,11 +1,13 @@
 
 import os
 from time import perf_counter
-
 from google.genai import errors as genai_errors
 from google import genai
 from google.genai import types
-
+from skilltest.adapters.rate_limit import (
+    RequestRateLimiter,
+    get_provider_rate_limiter,
+)
 from skilltest.adapters.base import (
     AgentTask,
     AgentResult,
@@ -22,7 +24,6 @@ from skilltest.adapters.errors import (
     safe_error_message,
     safe_tool_error_message,
 )
-
 
 def classify_gemini_error(error):
     if isinstance(error, genai_errors.APIError):
@@ -77,6 +78,7 @@ class GeminiAdapter:
         model: str = "gemini-3.1-flash-lite",
         max_tool_calls: int = 10,
         tool_profile: str = "full",
+        rate_limiter: RequestRateLimiter | None = None,
     ):
         if (
             isinstance(max_tool_calls, bool)
@@ -100,6 +102,11 @@ class GeminiAdapter:
             ),
         )
         self.model = model
+        self.rate_limiter = (
+            rate_limiter
+            if rate_limiter is not None
+            else get_provider_rate_limiter("gemini")
+        )
         self.max_tool_calls = max_tool_calls
         self.tool_profile = tool_profile
         self.tool_definitions = get_tool_definitions(tool_profile)
@@ -107,6 +114,10 @@ class GeminiAdapter:
             tool["name"] for tool in self.tool_definitions
         }
         self.tools = convert_tools_to_gemini(self.tool_definitions)
+
+    def _generate_content(self, **kwargs):
+        self.rate_limiter.wait()
+        return self.client.models.generate_content(**kwargs)
 
     def list_models(self) -> list[str]:
         """Return Gemini models that support content generation."""
@@ -148,7 +159,7 @@ class GeminiAdapter:
 
             while tool_calls_used < self.max_tool_calls:
                 response = retry_api_call(
-                    lambda: self.client.models.generate_content(
+                    lambda: self._generate_content(
                         model=self.model,
                         contents=contents,
                         config=types.GenerateContentConfig(
@@ -290,7 +301,7 @@ class GeminiAdapter:
             )
 
             final_response = retry_api_call(
-                lambda: self.client.models.generate_content(
+                lambda: self._generate_content(
                     model=self.model,
                     contents=contents,
                 ),

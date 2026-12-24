@@ -30,16 +30,24 @@ ADAPTERS = {
 }
 
 
-def create_adapter(config: AgentConfig):
+def create_adapter(
+    config: AgentConfig,
+    rate_limiters=None,
+):
     adapter_class = ADAPTERS.get(config.provider)
 
     if adapter_class is None:
         raise ValueError(f"Unsupported provider: {config.provider}")
 
-    return adapter_class(
-        model=config.model,
-        max_tool_calls=config.max_tool_calls,
-    )
+    kwargs = {
+        "model": config.model,
+        "max_tool_calls": config.max_tool_calls,
+    }
+
+    if rate_limiters is not None:
+        kwargs["rate_limiter"] = rate_limiters.get(config.provider)
+
+    return adapter_class(**kwargs)
 
 
 def run_agents(
@@ -49,6 +57,7 @@ def run_agents(
     parallel: int = 3,
     runs_dir=None,
     provider_limits: dict[str, int] | None = None,
+    rate_limiters: dict | None = None,
     on_update=None,
 ) -> OrchestrationResult:
 
@@ -143,7 +152,10 @@ def run_agents(
 
                 notify()
 
-                adapter = create_adapter(execution.config)
+                adapter = create_adapter(
+                    execution.config,
+                    rate_limiters=rate_limiters,
+                )
 
                 run_result = run_task(
                     task=execution.config.task,

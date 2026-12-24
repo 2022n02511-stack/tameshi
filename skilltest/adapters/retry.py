@@ -58,6 +58,7 @@ def retry_api_call(
     call,
     *,
     should_retry,
+    before_attempt=None,
     max_retries=3,
     base_delay=1.0,
     max_delay=30.0,
@@ -87,6 +88,9 @@ def retry_api_call(
         raise ValueError("Retry delays must be finite and non-negative")
 
     for attempt in range(max_retries + 1):
+        if before_attempt is not None:
+            before_attempt()
+
         try:
             return call()
 

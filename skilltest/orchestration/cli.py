@@ -51,7 +51,8 @@ from skilltest.cli_errors import (
 )
 from skilltest.orchestration.terminal_ui import display_agents_startup
 from rich.console import Console
-
+from skilltest.adapters.rate_limit import RequestRateLimiter
+from skilltest.orchestration.runner import ADAPTERS, run_agents
 
 
 
@@ -87,6 +88,7 @@ def run_agents_with_dashboard(
     parallel=3,
     runs_dir=None,
     provider_limits=None,
+    rate_limiters=None,
 ):
     dashboard = AgentDashboard()
 
@@ -97,6 +99,7 @@ def run_agents_with_dashboard(
             parallel=parallel,
             runs_dir=runs_dir,
             provider_limits=provider_limits,
+            rate_limiters=rate_limiters,
             on_update=dashboard,
         )
 
@@ -145,6 +148,16 @@ def parse_assignment(value):
         parts[2].strip(),
     )
 
+def positive_int(value):
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be an integer")
+
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+
+    return parsed
 
 def parse_provider_limit(value):
     """Parse provider=limit."""
@@ -403,6 +416,30 @@ def build_parser():
             help="Limit concurrent agents for a provider. Can be repeated.",
         )
 
+        command.add_argument(
+            "--rate-limit",
+            dest="rate_limit",
+            action="store_true",
+            default=None,
+            help="Enable provider request-rate pacing (default: 15 RPM).",
+        )
+
+        command.add_argument(
+            "--no-rate-limit",
+            dest="rate_limit",
+            action="store_false",
+            default=None,
+            help="Disable provider request-rate pacing.",
+        )
+
+        command.add_argument(
+            "--rate-limit-rpm",
+            type=positive_int,
+            default=None,
+            metavar="N",
+            help="Maximum provider requests per minute (requires --rate-limit).",
+        )
+
     return parser
 
 
@@ -432,6 +469,13 @@ def format_report_timestamp(value):
 def _main(debug=False):
     parser = build_parser()
     args = parser.parse_args()
+
+    if (
+        args.mode in {"same-task", "different-tasks"}
+        and args.rate_limit_rpm is not None
+        and not args.rate_limit
+    ):
+        parser.error("--rate-limit-rpm requires --rate-limit")
 
     if args.mode == "init":
         try:
@@ -769,6 +813,21 @@ def _main(debug=False):
 
         mode = "different_tasks"
 
+    rate_limiters = None
+
+    if args.rate_limit is True:
+        rpm = args.rate_limit_rpm or 15
+        rate_limiters = {
+            provider: RequestRateLimiter.from_rpm(rpm)
+            for provider in ADAPTERS
+        }
+
+    elif args.rate_limit is False:
+        rate_limiters = {
+            provider: RequestRateLimiter()
+            for provider in ADAPTERS
+        }
+
     try:
         result = run_agents_with_dashboard(
             configs,
@@ -780,6 +839,7 @@ def _main(debug=False):
                 else get_default_runs_dir()
             ),
             provider_limits=provider_limits,
+            rate_limiters=rate_limiters,
         )
 
     except KeyboardInterrupt:

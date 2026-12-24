@@ -2,7 +2,10 @@
 import json
 import os
 from time import perf_counter
-
+from skilltest.adapters.rate_limit import (
+    RequestRateLimiter,
+    get_provider_rate_limiter,
+)
 import anthropic
 
 from skilltest.adapters.base import (
@@ -78,6 +81,7 @@ class ClaudeAdapter:
         model: str = "claude-sonnet-4-5",
         max_tool_calls: int = 10,
         tool_profile: str = "full",
+        rate_limiter: RequestRateLimiter | None = None,
     ):
         if (
             isinstance(max_tool_calls, bool)
@@ -98,6 +102,11 @@ class ClaudeAdapter:
             max_retries=0,
         )
         self.model = model
+        self.rate_limiter = (
+            rate_limiter
+            if rate_limiter is not None
+            else get_provider_rate_limiter("claude")
+        )
         self.max_tool_calls = max_tool_calls
         self.tool_profile = tool_profile
         self.tool_definitions = get_tool_definitions(tool_profile)
@@ -105,6 +114,10 @@ class ClaudeAdapter:
             tool["name"] for tool in self.tool_definitions
         }
         self.tools = convert_tools_to_claude(self.tool_definitions)
+
+    def _create_message(self, **kwargs):
+        self.rate_limiter.wait()
+        return self.client.messages.create(**kwargs)
 
     def list_models(self) -> list[str]:
         """Return models available through this Anthropic account."""
@@ -129,7 +142,7 @@ class ClaudeAdapter:
 
             while tool_calls_used < self.max_tool_calls:
                 response = retry_api_call(
-                    lambda: self.client.messages.create(
+                    lambda: self._create_message(
                         model=self.model,
                         max_tokens=8192,
                         messages=messages,
@@ -267,7 +280,7 @@ class ClaudeAdapter:
             })
 
             final_response = retry_api_call(
-                lambda: self.client.messages.create(
+                lambda: self._create_message(
                     model=self.model,
                     max_tokens=8192,
                     messages=messages,

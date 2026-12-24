@@ -2,7 +2,10 @@
 import json
 import os
 from time import perf_counter
-
+from skilltest.adapters.rate_limit import (
+    RequestRateLimiter,
+    get_provider_rate_limiter,
+)
 import httpx
 
 from skilltest.adapters.retry import retry_api_call
@@ -118,6 +121,7 @@ class MistralAdapter:
         model: str = "mistral-small-latest",
         max_tool_calls: int = 10,
         tool_profile: str = "full",
+        rate_limiter: RequestRateLimiter | None = None,
     ):
         if (
             isinstance(max_tool_calls, bool)
@@ -147,6 +151,11 @@ class MistralAdapter:
             ),
         )
         self.model = model
+        self.rate_limiter = (
+            rate_limiter
+            if rate_limiter is not None
+            else get_provider_rate_limiter("mistral")
+        )
         self.max_tool_calls = max_tool_calls
         self.tool_profile = tool_profile
         self.tool_definitions = get_tool_definitions(tool_profile)
@@ -154,6 +163,10 @@ class MistralAdapter:
             tool["name"] for tool in self.tool_definitions
         }
         self.tools = convert_tools_to_mistral(self.tool_definitions)
+
+    def _create_completion(self, **kwargs):
+        self.rate_limiter.wait()
+        return self.client.chat.complete(**kwargs)
 
     def list_models(self) -> list[str]:
         """Return models available through the Mistral account."""
@@ -179,7 +192,7 @@ class MistralAdapter:
 
             while tool_calls_used < self.max_tool_calls:
                 response = retry_api_call(
-                    lambda: self.client.chat.complete(
+                    lambda: self._create_completion(
                         model=self.model,
                         messages=messages,
                         tools=self.tools,
@@ -303,7 +316,7 @@ class MistralAdapter:
             })
 
             final_response = retry_api_call(
-                lambda: self.client.chat.complete(
+                lambda: self._create_completion(
                     model=self.model,
                     messages=messages,
                 ),

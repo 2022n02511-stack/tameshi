@@ -14,6 +14,7 @@ from skilltest.adapters.gemini import GeminiAdapter
 from skilltest.adapters.openai import OpenAIAdapter
 from skilltest.adapters.claude import ClaudeAdapter
 from skilltest.adapters.mistral import MistralAdapter
+from skilltest.adapters.rate_limit import RequestRateLimiter
 from skilltest.paths import (
     get_default_task_dir,
     get_default_runs_dir,
@@ -61,6 +62,16 @@ def non_negative_int(value):
 
     return parsed
 
+def positive_int(value):
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be an integer")
+
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+
+    return parsed
 
 def get_version():
     try:
@@ -117,6 +128,30 @@ def _main():
         type=non_negative_int,
         default=10,
         help="Maximum agent tool calls per run (default: 10; use 0 to disable tools)",
+    )
+
+    parser.add_argument(
+        "--rate-limit",
+        dest="rate_limit",
+        action="store_true",
+        default=None,
+        help="Enable provider request-rate pacing",
+    )
+
+    parser.add_argument(
+        "--no-rate-limit",
+        dest="rate_limit",
+        action="store_false",
+        default=None,
+        help="Disable provider request-rate pacing",
+    )
+
+    parser.add_argument(
+        "--rate-limit-rpm",
+        type=positive_int,
+        default=None,
+        metavar="N",
+        help="Maximum provider requests per minute (requires --rate-limit)",
     )
 
     parser.add_argument(
@@ -309,6 +344,15 @@ def _main():
     
 
     args = parser.parse_args()
+
+    if args.rate_limit is True:
+        rate_limiter = RequestRateLimiter.from_rpm(
+            args.rate_limit_rpm or 15
+        )
+    elif args.rate_limit is False:
+        rate_limiter = RequestRateLimiter()
+    else:
+        rate_limiter = None
 
     if args.command == "reports":
         if args.reports_command == "list":
@@ -694,16 +738,24 @@ def _main():
 
     adapter_class = adapters[args.provider]
 
+    rate_limiter = (
+        RequestRateLimiter.from_rpm(args.rate_limit_rpm or 15)
+        if args.rate_limit
+        else None
+    )
 
     def create_adapter():
-        return adapter_class(
-            **(
-                {"model": args.model}
-                if args.model
-                else {}
-            ),
-            max_tool_calls=args.max_tool_calls,
-        )
+        kwargs = {
+            "max_tool_calls": args.max_tool_calls,
+        }
+
+        if args.model:
+            kwargs["model"] = args.model
+
+        if rate_limiter is not None:
+            kwargs["rate_limiter"] = rate_limiter
+
+        return adapter_class(**kwargs)
 
 
     # List available models without requiring a benchmark task.
