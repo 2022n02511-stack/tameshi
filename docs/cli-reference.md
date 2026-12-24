@@ -125,6 +125,98 @@ Display the benchmark archive:
 ```bash
 tameshi --archive
 ```
+## 2. Skill evaluation: `tameshi check-skill`
+
+The `check-skill` command evaluates whether a skill improves an agent's performance compared with a control. It runs a controlled experiment using the existing benchmark and statistical comparison engine.
+
+### General usage
+
+```bash
+tameshi check-skill [OPTIONS]
+```
+
+### Required options
+
+| Option | Description |
+|---|---|
+| `--skill SKILL` | Built-in skill name or path to a skill document. |
+| `--control CONTROL` | Built-in control name or path to a control document. |
+| `--task TASK` | Built-in task ID or custom task directory. |
+| `--suite SUITE` | Directory containing multiple benchmark tasks. Mutually exclusive with `--task`. |
+| `--provider PROVIDER` | Provider: `groq`, `gemini`, `openai`, `claude`, or `mistral`. |
+| `--model MODEL` | Provider model ID. |
+
+### Optional options
+
+| Option | Default | Description |
+|---|---:|---|
+| `--repetitions N` | 3 | Repetitions per experiment condition. |
+| `--parallel N` | 1 | Maximum concurrent experiment runs. |
+| `--max-tool-calls N` | 10 | Maximum tool calls per run. Use `0` to disable tools. |
+| `--rate-limit` | Disabled | Enable provider request-rate pacing. |
+| `--rate-limit-rpm N` | 15 when enabled | Maximum request rate in requests per minute. Requires `--rate-limit`. |
+| `--runs-dir PATH` | Default runs directory | Directory used to store experiment results. |
+
+### Evaluate a skill on one task
+
+```bash
+tameshi check-skill \
+  --skill ./my-skill/SKILL.md \
+  --control python-reference \
+  --task buggy_calculator \
+  --provider groq \
+  --model openai/gpt-oss-20b
+```
+
+### Evaluate a skill across a task suite
+
+```bash
+tameshi check-skill \
+  --skill ./my-skill/SKILL.md \
+  --control python-reference \
+  --suite ./my-suite \
+  --provider groq \
+  --model openai/gpt-oss-20b \
+  --repetitions 3 \
+  --parallel 2
+```
+
+### Enable request-rate limiting
+
+```bash
+tameshi check-skill \
+  --skill ./my-skill/SKILL.md \
+  --control python-reference \
+  --suite ./my-suite \
+  --provider groq \
+  --model openai/gpt-oss-20b \
+  --rate-limit \
+  --rate-limit-rpm 5
+```
+
+### Understanding the verdict
+
+The primary comparison is **skill vs control**. The command also uses the existing experiment pipeline, which records baseline results and statistical comparisons.
+
+| Verdict | Meaning |
+|---|---|
+| `HELPED` | The skill produced a statistically supported improvement over the control. |
+| `HURT` | The skill produced a statistically supported decrease in performance. |
+| `INCONCLUSIVE` | Available evidence does not establish improvement or deterioration. |
+
+The statistical engine requires at least 10 contributing tasks for bootstrap inference. A single-task evaluation can run, but its statistical verdict will normally be inconclusive.
+
+### Exit codes
+
+| Exit code | Meaning |
+|---:|---|
+| `0` | Experiment completed and the primary comparison verdict is `HELPED`. |
+| `1` | Experiment failed, comparison unavailable, inference insufficient, or verdict is `HURT` or `INCONCLUSIVE`. |
+| `2` | Invalid command-line arguments. |
+
+The nonzero exit status makes the command suitable for automated quality gates in CI pipelines.
+
+See [Statistical Comparison Methodology](statistical-methodology.md) for details about paired observations, bootstrap confidence intervals, and inference limitations.
 
 ## 2. Benchmark report management
 

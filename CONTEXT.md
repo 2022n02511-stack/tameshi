@@ -110,6 +110,24 @@ The primary benchmarking CLI handles:
 - Usage reporting.
 - Archive reporting.
 - Benchmark report discovery, viewing, and export.
+- Automated skill evaluation through `tameshi check-skill`.
+
+#### Automated skill evaluation
+
+`tameshi check-skill` is a CI-friendly command that evaluates whether a
+skill improves agent performance compared with a control.
+
+It:
+- Runs a controlled experiment using a single task or multi-task suite.
+- Uses skill-versus-control as its primary statistical comparison.
+- Reports the effect, confidence interval, inference status, and verdict.
+- Returns an exit code suitable for CI automation.
+
+Exit code `0` means the experiment completed and the primary comparison
+supports `HELPED`. Other outcomes return a non-zero exit code.
+
+The command is implemented in the main `tameshi` CLI. It is not a
+separate agent orchestration workflow.
 
 ### 3.2 `tameshi-agents`
 
@@ -813,6 +831,11 @@ Report subcommands:
 
 The report show command supports `--type`, `--full`, and `--summary-only`.
 
+#### Skill evaluation
+
+```bash
+tameshi check-skill --help'''
+
 The report export command supports report types:
 
 - `benchmark_run`
@@ -993,6 +1016,7 @@ The following documentation files were updated as part of the statistical engine
 | `docs/reports.md` | Report discovery, inspection, archive, exports |
 | `docs/statistical-methodology.md` | Statistical method, assumptions, interpretation |
 | `docs/cli-reference.md` | CLI commands and options |
+| `docs/examples/check-skill.yml` | Planned GitHub Actions workflow example |
 
 Documentation conventions:
 
@@ -1124,6 +1148,38 @@ Keep this research separate unless a future architectural decision explicitly co
 
 ## 21. Current project state — 2026-12-24
 
+### Phase 4 — Automated skill evaluation
+
+**Implementation status:**
+
+- `tameshi check-skill` implemented.
+- Supports individual tasks and multi-task suites.
+- Supports all five configured providers.
+- Uses skill-versus-control as its primary comparison.
+- Supports optional request-rate limiting.
+- Returns CI-friendly exit codes based on the statistical verdict.
+- Tests cover verdict-based exit codes, suite execution, rate limiting, and argument validation.
+
+**Git status:**
+
+- Feature branch: `feature/check-skill-ci`.
+- Implementation commit: `d6d1d9c` — `Add check-skill CLI command`.
+- Merged locally into `main` using a no-fast-forward merge.
+- Push of updated `main` to `origin` still requires verification.
+
+**Documentation:**
+
+- `README.md` updated with automated skill checks.
+- `docs/cli-reference.md` updated with the `check-skill` command reference.
+
+**Remaining work:**
+
+- Add a GitHub Actions workflow example.
+- Validate the workflow in an external repository.
+- Consider packaging a reusable GitHub Action as a separate future deliverable.
+
+A reusable GitHub Action has not been implemented.
+
 The statistical comparison engine and multi-task suite work have been developed and documented.
 
 The documentation updates include:
@@ -1240,6 +1296,20 @@ Use this section as a starting point for future development. Re-check the reposi
 - [ ] Run the complete test suite.
 - [ ] Review package version and release notes before the next release.
 - [ ] Keep secrets and generated artifacts out of Git.
+
+### Automated skill evaluation and CI
+
+- [x] Implement `tameshi check-skill`.
+- [x] Support single-task and suite evaluation.
+- [x] Implement verdict-based exit codes.
+- [x] Add CLI tests for evaluation behavior.
+- [x] Update README.
+- [x] Update CLI reference.
+- [ ] Verify full test suite after the final CLI test additions.
+- [ ] Confirm merged `main` is pushed to origin.
+- [ ] Add a GitHub Actions workflow example.
+- [ ] Test the workflow in an external repository.
+- [ ] Consider a reusable GitHub Action after validating the workflow.
 
 ---
 

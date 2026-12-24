@@ -294,6 +294,40 @@ Statistical comparisons are calculated independently for each experiment. Tamesh
 
 The global archive provides descriptive aggregate statistics, while individual experiment reports and exports retain their own statistical comparisons.
 
+## Automated skill checks
+
+Tameshi includes `check-skill`, a command for evaluating whether a skill improves an agent's performance compared with a control.
+
+It runs an experiment, performs the statistical comparison, and returns a verdict:
+
+- **HELPED** — evidence that the skill improves performance.
+- **HURT** — evidence that the skill reduces performance.
+- **INCONCLUSIVE** — insufficient evidence to establish an effect.
+
+### Example
+
+```bash
+tameshi check-skill \
+  --skill ./skills/my-skill \
+  --control ./controls/my-control \
+  --suite ./tasks \
+  --provider groq \
+  --model openai/gpt-oss-20b \
+  --repetitions 3
+```
+
+You can also evaluate a single task using `--task` instead of `--suite`.
+
+The command uses the skill-versus-control comparison as its primary measure. Statistical inference requires at least 10 contributing tasks; smaller evaluations can run but may produce an inconclusive result.
+
+### Using it in CI
+
+The command is suitable for automation in GitHub Actions and other CI systems. Configure your provider API key as a CI secret, then invoke `tameshi check-skill` in your workflow.
+
+A successful exit code (`0`) means the experiment completed and the statistical comparison supports **HELPED**. A hurt, inconclusive, or unavailable result returns a non-zero exit code, allowing CI to flag the evaluation.
+
+See the [CLI reference](docs/cli-reference.md) for all options and exit-code details.
+
 ## Reports and archives
 
 ### View the global archive
