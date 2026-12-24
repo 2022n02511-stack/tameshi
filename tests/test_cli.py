@@ -859,3 +859,313 @@ def test_reports_list_filters_by_type(
     assert expected_id in output
     assert unexpected_id not in output
     assert "1 report(s) found." in output
+
+
+@pytest.mark.parametrize(
+    "verdict,inference_status,expected_exit",
+    [
+        ("helped", "estimated", 0),
+        ("hurt", "estimated", 1),
+        ("inconclusive", "estimated", 1),
+        ("inconclusive", "insufficient_tasks", 1),
+    ],
+)
+def test_check_skill_exit_code(
+    monkeypatch,
+    tmp_path,
+    verdict,
+    inference_status,
+    expected_exit,
+):
+    fake_adapter = MagicMock()
+    fake_adapter.model = "test-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=fake_adapter),
+    )
+    monkeypatch.setattr(
+        cli, "resolve_skill_path", lambda _: tmp_path / "SKILL.md"
+    )
+    monkeypatch.setattr(
+        cli, "resolve_control_path", lambda _: tmp_path / "reference.md"
+    )
+    monkeypatch.setattr(
+        cli, "resolve_task_path", lambda _: tmp_path
+    )
+    monkeypatch.setattr(
+        cli, "load_task", lambda _: MagicMock(id="test-task")
+    )
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+
+    experiment = {
+        "experiment_id": "experiment-123",
+        "status": "completed",
+    }
+    monkeypatch.setattr(
+        cli,
+        "run_experiment",
+        MagicMock(return_value=experiment),
+    )
+
+    comparison = {
+        "status": "available",
+        "comparisons": {
+            "skill_vs_control": {
+                "verdict": verdict,
+                "inference_status": inference_status,
+                "effect_pp": 20.0,
+                "ci_lower_pp": 5.0 if verdict == "helped" else None,
+                "ci_upper_pp": 35.0 if verdict == "helped" else None,
+                "contributing_tasks": 10,
+                "matched_pairs": 30,
+            },
+        },
+    }
+    monkeypatch.setattr(
+        cli,
+        "build_statistical_comparison",
+        lambda _: comparison,
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "check-skill",
+            "--skill", "my-skill",
+            "--control", "python-reference",
+            "--task", "test-task",
+            "--provider", "groq",
+            "--model", "test-model",
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    assert cli.main() == expected_exit
+
+
+def test_check_skill_uses_suite_experiment(
+    monkeypatch,
+    tmp_path,
+):
+    fake_adapter = MagicMock()
+    fake_adapter.model = "test-model"
+
+    monkeypatch.setattr(
+        cli,
+        "GroqAdapter",
+        MagicMock(return_value=fake_adapter),
+    )
+    monkeypatch.setattr(
+        cli, "resolve_skill_path", lambda _: tmp_path / "SKILL.md"
+    )
+    monkeypatch.setattr(
+        cli, "resolve_control_path", lambda _: tmp_path / "reference.md"
+    )
+
+    suite_tasks = [MagicMock(), MagicMock()]
+    monkeypatch.setattr(
+        cli, "load_suite", lambda _: suite_tasks
+    )
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+
+    experiment = {
+        "experiment_id": "suite-experiment-123",
+        "status": "completed",
+    }
+    run_suite = MagicMock(return_value=experiment)
+    monkeypatch.setattr(cli, "run_suite_experiment", run_suite)
+
+    monkeypatch.setattr(
+        cli,
+        "build_statistical_comparison",
+        lambda _: {
+            "status": "available",
+            "comparisons": {
+                "skill_vs_control": {
+                    "verdict": "inconclusive",
+                    "inference_status": "insufficient_tasks",
+                    "contributing_tasks": 2,
+                    "matched_pairs": 6,
+                    "effect_pp": 0.0,
+                    "ci_lower_pp": None,
+                    "ci_upper_pp": None,
+                },
+            },
+        },
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "check-skill",
+            "--skill", "my-skill",
+            "--control", "python-reference",
+            "--suite", "my-suite",
+            "--provider", "groq",
+            "--model", "test-model",
+            "--repetitions", "3",
+            "--parallel", "2",
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    assert cli.main() == 1
+
+    run_suite.assert_called_once()
+    assert run_suite.call_args.kwargs["tasks"] == suite_tasks
+    assert run_suite.call_args.kwargs["repetitions"] == 3
+    assert run_suite.call_args.kwargs["parallel"] == 2
+    assert run_suite.call_args.kwargs["provider"] == "groq"
+
+
+def test_check_skill_passes_rate_limiter(
+    monkeypatch,
+    tmp_path,
+):
+    fake_adapter = MagicMock()
+    fake_adapter.model = "test-model"
+
+    adapter_class = MagicMock(return_value=fake_adapter)
+    monkeypatch.setattr(cli, "GroqAdapter", adapter_class)
+
+    limiter = MagicMock()
+    limiter_factory = MagicMock(return_value=limiter)
+    monkeypatch.setattr(
+        cli.RequestRateLimiter,
+        "from_rpm",
+        limiter_factory,
+    )
+
+    monkeypatch.setattr(
+        cli, "resolve_skill_path", lambda _: tmp_path / "SKILL.md"
+    )
+    monkeypatch.setattr(
+        cli, "resolve_control_path", lambda _: tmp_path / "reference.md"
+    )
+    monkeypatch.setattr(
+        cli, "resolve_task_path", lambda _: tmp_path
+    )
+    monkeypatch.setattr(
+        cli, "load_task", lambda _: MagicMock(id="test-task")
+    )
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+
+    experiment = {
+        "experiment_id": "experiment-123",
+        "status": "completed",
+    }
+    monkeypatch.setattr(
+        cli, "run_experiment", MagicMock(return_value=experiment)
+    )
+    monkeypatch.setattr(
+        cli,
+        "build_statistical_comparison",
+        lambda _: {
+            "status": "available",
+            "comparisons": {
+                "skill_vs_control": {
+                    "verdict": "inconclusive",
+                    "inference_status": "insufficient_tasks",
+                    "contributing_tasks": 1,
+                    "matched_pairs": 3,
+                    "effect_pp": 0.0,
+                    "ci_lower_pp": None,
+                    "ci_upper_pp": None,
+                },
+            },
+        },
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi",
+            "check-skill",
+            "--skill", "my-skill",
+            "--control", "python-reference",
+            "--task", "test-task",
+            "--provider", "groq",
+            "--model", "test-model",
+            "--rate-limit",
+            "--rate-limit-rpm", "5",
+            "--runs-dir", str(tmp_path / "runs"),
+        ],
+    )
+
+    assert cli.main() == 1
+
+    limiter_factory.assert_called_once_with(5)
+    assert adapter_class.call_args.kwargs["rate_limiter"] is limiter
+
+def test_check_skill_does_not_enable_rate_limiter_by_default(
+    monkeypatch, tmp_path
+):
+    fake_adapter = MagicMock()
+    fake_adapter.model = "test-model"
+    adapter_class = MagicMock(return_value=fake_adapter)
+    monkeypatch.setattr(cli, "GroqAdapter", adapter_class)
+
+    monkeypatch.setattr(cli, "resolve_skill_path", lambda _: tmp_path / "SKILL.md")
+    monkeypatch.setattr(cli, "resolve_control_path", lambda _: tmp_path / "reference.md")
+    monkeypatch.setattr(cli, "resolve_task_path", lambda _: tmp_path)
+    monkeypatch.setattr(cli, "load_task", lambda _: MagicMock(id="test-task"))
+    monkeypatch.setattr(cli, "display_startup", MagicMock())
+    monkeypatch.setattr(
+        cli,
+        "run_experiment",
+        MagicMock(return_value={
+            "experiment_id": "experiment-123",
+            "status": "completed",
+        }),
+    )
+    monkeypatch.setattr(cli, "build_statistical_comparison", lambda _: {
+        "status": "available",
+        "comparisons": {
+            "skill_vs_control": {
+                "verdict": "inconclusive",
+                "inference_status": "insufficient_tasks",
+                "contributing_tasks": 1,
+                "matched_pairs": 3,
+            }
+        },
+    })
+
+    monkeypatch.setattr(sys, "argv", [
+        "tameshi", "check-skill",
+        "--skill", "my-skill",
+        "--control", "python-reference",
+        "--task", "test-task",
+        "--provider", "groq",
+        "--model", "test-model",
+        "--runs-dir", str(tmp_path / "runs"),
+    ])
+
+    assert cli.main() == 1
+    assert "rate_limiter" not in adapter_class.call_args.kwargs
+
+def test_check_skill_rate_limit_rpm_requires_rate_limit(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(sys, "argv", [
+        "tameshi",
+        "check-skill",
+        "--skill", "my-skill",
+        "--control", "python-reference",
+        "--task", "hello_world",
+        "--provider", "groq",
+        "--model", "test-model",
+        "--rate-limit-rpm", "5",
+        "--runs-dir", str(tmp_path / "runs"),
+    ])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
