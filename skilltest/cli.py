@@ -34,7 +34,7 @@ from skilltest.export_report import (
     export_individual_txt_report,
     export_individual_html_report,
 )
-
+from skilltest.statistical_comparison import build_statistical_comparison
 from skilltest.artifact_report import (
     display_experiment_artifacts,
     display_run_artifacts,
@@ -248,6 +248,84 @@ def _main():
 
     subparsers = parser.add_subparsers(dest="command")
 
+    check_skill_parser = subparsers.add_parser(
+        "check-skill",
+        help="Evaluate whether a skill improves agent performance",
+    )
+
+    check_skill_parser.add_argument(
+        "--skill",
+        required=True,
+        help="Path to the skill document",
+    )
+
+    check_skill_parser.add_argument(
+        "--control",
+        required=True,
+        help="Built-in control name or path to a control document",
+    )
+
+    task_group = check_skill_parser.add_mutually_exclusive_group(required=True)
+
+    task_group.add_argument(
+        "--task",
+        help="Built-in task name or path to a task directory",
+    )
+
+    task_group.add_argument(
+        "--suite",
+        help="Directory containing benchmark task directories",
+    )
+
+    check_skill_parser.add_argument(
+        "--provider",
+        required=True,
+        choices=["groq", "gemini", "openai", "claude", "mistral"],
+    )
+
+    check_skill_parser.add_argument(
+        "--model",
+        required=True,
+        help="Provider model ID",
+    )
+
+    check_skill_parser.add_argument(
+        "--repetitions",
+        type=positive_int,
+        default=3,
+        help="Repetitions per condition (default: 3)",
+    )
+
+    check_skill_parser.add_argument(
+        "--parallel",
+        type=positive_int,
+        default=1,
+        help="Maximum concurrent runs (default: 1)",
+    )
+
+    check_skill_parser.add_argument(
+        "--max-tool-calls",
+        type=non_negative_int,
+        default=10,
+    )
+
+    check_skill_parser.add_argument(
+        "--rate-limit",
+        action="store_true",
+        help="Enable provider request-rate pacing",
+    )
+
+    check_skill_parser.add_argument(
+        "--rate-limit-rpm",
+        type=positive_int,
+        default=None,
+    )
+
+    check_skill_parser.add_argument(
+        "--runs-dir",
+        default=str(get_default_runs_dir()),
+    )
+
     reports_parser = subparsers.add_parser(
         "reports",
         help="Discover and manage saved reports",
@@ -345,14 +423,120 @@ def _main():
 
     args = parser.parse_args()
 
-    if args.rate_limit is True:
-        rate_limiter = RequestRateLimiter.from_rpm(
-            args.rate_limit_rpm or 15
+    if args.command == "check-skill":
+        rate_limiter = (
+            RequestRateLimiter.from_rpm(args.rate_limit_rpm or 15)
+            if args.rate_limit
+            else None
         )
+    elif args.rate_limit is True:
+        rate_limiter = RequestRateLimiter.from_rpm(args.rate_limit_rpm or 15)
     elif args.rate_limit is False:
         rate_limiter = RequestRateLimiter()
     else:
         rate_limiter = None
+
+    if args.command == "check-skill":
+        if args.rate_limit_rpm is not None and not args.rate_limit:
+            parser.error("--rate-limit-rpm requires --rate-limit")
+
+        try:
+            skill_file = resolve_skill_path(args.skill)
+            control_file = resolve_control_path(args.control)
+
+            if args.suite:
+                suite_tasks = load_suite(args.suite)
+                task = None
+            else:
+                task_path = resolve_task_path(args.task)
+                task = load_task(task_path)
+                suite_tasks = None
+
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            parser.error(str(exc))
+
+        adapters = {
+            "groq": GroqAdapter,
+            "gemini": GeminiAdapter,
+            "openai": OpenAIAdapter,
+            "claude": ClaudeAdapter,
+            "mistral": MistralAdapter,
+        }
+
+        adapter_class = adapters[args.provider]
+
+        def create_check_adapter():
+            kwargs = {
+                "model": args.model,
+                "max_tool_calls": args.max_tool_calls,
+            }
+
+            if rate_limiter is not None:
+                kwargs["rate_limiter"] = rate_limiter
+
+            return adapter_class(**kwargs)
+
+        adapter = create_check_adapter()
+
+        experiment_kwargs = {
+            "adapter": adapter,
+            "provider": args.provider,
+            "skill_file": skill_file,
+            "control_file": control_file,
+            "repetitions": args.repetitions,
+            "parallel": args.parallel,
+            "runs_dir": args.runs_dir,
+            "adapter_factory": create_check_adapter,
+        }
+
+        if suite_tasks is not None:
+            experiment = run_suite_experiment(
+                tasks=suite_tasks,
+                **experiment_kwargs,
+            )
+        else:
+            experiment = run_experiment(
+                task=task,
+                **experiment_kwargs,
+            )
+
+        comparison = build_statistical_comparison(experiment)
+        primary = comparison.get("comparisons", {}).get(
+            "skill_vs_control", {}
+        )
+
+        console = Console()
+        console.print("\n[bold #4C8DFF]========== SKILL CHECK ==========[/]")
+        console.print(f"Experiment: {experiment['experiment_id']}")
+        console.print(f"Provider: {args.provider}")
+        console.print(f"Model: {adapter.model}")
+
+        verdict = primary.get("verdict", "inconclusive")
+        effect = primary.get("effect_pp")
+        lower = primary.get("ci_lower_pp")
+        upper = primary.get("ci_upper_pp")
+
+        console.print(f"Contributing tasks: {primary.get('contributing_tasks', 0)}")
+        console.print(f"Matched pairs: {primary.get('matched_pairs', 0)}")
+
+        if effect is not None:
+            console.print(f"Effect: {effect:+.2f} percentage points")
+
+        if lower is not None and upper is not None:
+            console.print(f"95% CI: [{lower:+.2f}, {upper:+.2f}] pp")
+        else:
+            console.print(
+                f"Inference: {primary.get('inference_status', 'unavailable')}"
+            )
+
+        console.print(f"Verdict: [bold]{verdict.upper()}[/]")
+
+        return int(
+            experiment.get("status") != "completed"
+            or comparison.get("status") != "available"
+            or primary.get("inference_status") != "estimated"
+            or verdict != "helped"
+        )
 
     if args.command == "reports":
         if args.reports_command == "list":
