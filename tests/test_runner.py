@@ -67,7 +67,7 @@ def failed_agent(category):
     )
 
 
-def execute(task, tmp_path, monkeypatch, adapter):
+def execute(task, tmp_path, monkeypatch, adapter, repetition=None):
     monkeypatch.setattr(
         "skilltest.runner.run_evaluator",
         lambda task, workspace: (True, "1 passed", None),
@@ -78,6 +78,7 @@ def execute(task, tmp_path, monkeypatch, adapter):
         adapter=adapter,
         provider="mock",
         runs_dir=tmp_path / "runs",
+        repetition=repetition,
     )
 
 
@@ -215,3 +216,19 @@ def test_unexpected_adapter_exception_uses_common_classifier(
     assert result.agent_result.failure_category == "agent_error"
     assert result.observation_valid is True
     assert result.fatal_error is False
+
+def test_repetition_is_stored_in_result_and_result_json(
+    task, tmp_path, monkeypatch
+):
+    result = execute(
+        task,
+        tmp_path,
+        monkeypatch,
+        FakeAdapter(result=successful_agent()),
+        repetition=3,
+    )
+
+    record = json.loads(result.result_file.read_text())
+
+    assert result.repetition == 3
+    assert record["repetition"] == 3

@@ -2,7 +2,7 @@
 
 Tameshi evaluates AI agents by assigning them tasks, observing their execution, and running automated tests against their results.
 
-It supports individual benchmark runs and controlled experiments that compare different agent contexts.
+It supports individual benchmark runs, controlled experiments, and multi-task experiment suites.
 
 ## Single Benchmark Runs
 
@@ -51,7 +51,7 @@ tameshi --provider groq --task hello_world --max-tool-calls 0
 
 ## Controlled Experiments
 
-Tameshi can compare three experimental conditions:
+Tameshi compares three experimental conditions:
 
 | Condition | Context |
 |---|---|
@@ -90,9 +90,57 @@ tameshi --provider groq \
   --repetitions 10
 ```
 
-This produces 30 runs: 10 repetitions for each of the three conditions.
+This produces 30 scheduled runs: 10 repetitions for each of the three conditions.
 
 Condition execution order is randomized within each repetition to reduce systematic ordering effects. The default random seed is `42`.
+
+### Multi-task Experiment Suites
+
+Use `--suite` to run a controlled experiment across multiple benchmark tasks.
+
+A suite is a directory containing individual task directories:
+
+```text
+my-suite/
+├── task-one/
+│   ├── task.json
+│   └── ...
+├── task-two/
+│   ├── task.json
+│   └── ...
+└── task-three/
+    ├── task.json
+    └── ...
+```
+
+Each task directory must contain a valid Tameshi benchmark task.
+
+Run a suite experiment:
+
+```bash
+tameshi \
+  --provider groq \
+  --model openai/gpt-oss-20b \
+  --suite ./my-suite \
+  --experiment \
+  --skill python \
+  --control python \
+  --repetitions 5
+```
+
+Suite requirements:
+
+- `--suite` must be used with `--experiment`.
+- `--suite` and `--task` cannot be used together.
+- The suite directory must contain at least one task directory.
+- Task IDs must be unique within the suite.
+- Task directories and their contents cannot contain symbolic links.
+
+Tameshi discovers immediate, non-hidden task directories in the suite. It records task metadata and SHA-256 hashes of task contents for experiment reproducibility.
+
+Use `--max-runs` to limit the maximum number of scheduled experiment runs.
+
+Multi-task experiments provide task-level observations for statistical comparisons, helping prevent results from depending on a single benchmark task.
 
 ### Parallel Execution
 
@@ -123,6 +171,68 @@ tameshi --provider groq \
 ```
 
 This allows multiple workers while limiting concurrent requests to a provider.
+
+## Statistical Comparison
+
+Tameshi evaluates whether the selected skill improves end-to-end task success.
+
+Two comparisons are calculated independently:
+
+| Comparison | Priority | Purpose |
+|---|---|---|
+| Skill vs control | Primary | Measures improvement over the alternative control context |
+| Skill vs baseline | Secondary | Measures improvement over the unmodified task context |
+
+### Outcome and Effect Size
+
+The outcome is binary end-to-end success:
+
+- `1`: Agent execution succeeded and task evaluation passed.
+- `0`: Otherwise, for a valid observation.
+
+For each task and repetition, Tameshi pairs the skill observation with the corresponding comparator observation.
+
+The difference is measured in percentage points. Positive effects favor the skill; negative effects favor the comparator.
+
+Tasks receive equal weight in the overall effect estimate, so tasks with more valid repetitions do not automatically dominate the result.
+
+### Confidence Intervals and Verdicts
+
+Tameshi uses hierarchical paired bootstrap inference with these defaults:
+
+| Setting | Default |
+|---|---|
+| Confidence level | 95% |
+| Bootstrap resamples | 10,000 |
+| Minimum contributing tasks for an inferential confidence interval | 10 |
+| Sampling unit | Task |
+| Task weighting | Equal |
+
+The bootstrap samples tasks and then matched repetitions within each sampled task.
+
+The verdict is determined from the confidence interval:
+
+| Result | Verdict |
+|---|---|
+| Entire interval above zero | `helped` |
+| Entire interval below zero | `hurt` |
+| Interval includes zero | `inconclusive` |
+
+When there are matched observations but fewer than 10 contributing tasks, Tameshi reports the estimated effect without an inferential confidence interval.
+
+When no valid matched pairs exist, the comparison is inconclusive and no effect estimate or confidence interval is reported.
+
+An inconclusive result does not establish equivalence between conditions.
+
+### Excluded Observations
+
+Invalid observations, duplicate observations, infrastructure failures, missing observations, and metadata conflicts are accounted for in the comparison.
+
+They are not automatically treated as unsuccessful task outcomes.
+
+Tameshi reports matched-pair coverage and exclusion reasons so that results can be interpreted alongside the available evidence.
+
+For the full methodology, assumptions, formulas, validation approach, and limitations, see [Statistical Comparison Methodology](statistical-methodology.md).
 
 ## Understanding the Metrics
 
@@ -174,13 +284,15 @@ runs/
 The manifest records:
 
 - Experiment ID and status.
-- Task, provider, and model.
+- Task, provider, and model information.
 - Number of repetitions and random seed.
 - Selected conditions.
 - Skill and control file paths and SHA-256 hashes.
 - Execution order and run IDs.
 
-The experiment record contains the aggregated metrics and individual run results, including execution status, evaluation outcome, and failure category.
+For suite experiments, task metadata and task content hashes are also recorded.
+
+The experiment record contains aggregated metrics, individual run results, and statistical comparison results when available.
 
 ## Inspecting Results
 
@@ -202,6 +314,12 @@ Inspect a particular experiment:
 tameshi reports show EXPERIMENT_ID
 ```
 
+Display an experiment audit without individual run details:
+
+```bash
+tameshi reports show EXPERIMENT_ID --summary-only
+```
+
 Display complete artifact details:
 
 ```bash
@@ -210,7 +328,7 @@ tameshi reports show EXPERIMENT_ID --full
 
 ## Exporting Results
 
-Export an individual experiment as JSON:
+Export an individual experiment:
 
 ```bash
 tameshi reports export EXPERIMENT_ID \
@@ -218,7 +336,9 @@ tameshi reports export EXPERIMENT_ID \
   --format json
 ```
 
-For archive-wide reports, see the [Reports Guide](reports.md).
+Benchmark experiment exports support JSON, HTML, TXT, and CSV formats. Statistical comparison results are included when available.
+
+For archive-wide reports and other export options, see the [Reports Guide](reports.md).
 
 ## Next Steps
 
@@ -226,3 +346,4 @@ For archive-wide reports, see the [Reports Guide](reports.md).
 - [Providers](providers.md)
 - [Skills and Controls](skills-and-controls.md)
 - [Reports](reports.md)
+- [Statistical Comparison Methodology](statistical-methodology.md)

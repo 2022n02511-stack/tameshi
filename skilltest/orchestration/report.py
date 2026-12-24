@@ -2,7 +2,6 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-
 from skilltest.runner import BenchmarkRunResult, agent_result_to_dict
 
 

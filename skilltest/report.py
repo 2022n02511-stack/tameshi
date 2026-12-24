@@ -8,7 +8,7 @@ from rich.console import Console, Group
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
-
+from skilltest.statistical_comparison import build_statistical_comparison
 from skilltest.charts import (
     PROVIDER_COLORS,
     PROVIDER_PALETTES,
@@ -372,6 +372,176 @@ def build_execution_table(metrics):
     return table
 
 
+def format_effect(value):
+    if value is None:
+        return "N/A"
+    return f"{value:+.2f} pp"
+
+
+def format_confidence_interval(result):
+    lower = result.get("ci_lower_pp")
+    upper = result.get("ci_upper_pp")
+
+    if lower is None or upper is None:
+        return "Unavailable"
+
+    return f"[{lower:+.2f}, {upper:+.2f}]"
+
+
+def build_statistical_comparison_table(comparison):
+    table = Table(
+        expand=True,
+        box=box.SIMPLE_HEAD,
+        padding=(0, 1),
+    )
+
+    table.add_column("Comparison", style="bold")
+    table.add_column("Effect", justify="right")
+    table.add_column("95% CI", justify="right")
+    table.add_column("Verdict", justify="center")
+    table.add_column("Tasks", justify="right")
+    table.add_column("Matched", justify="right")
+    table.add_column("Excluded", justify="right")
+
+    comparisons = comparison.get("comparisons", {})
+
+    labels = (
+        ("skill_vs_control", "Skill vs Control"),
+        ("skill_vs_baseline", "Skill vs Baseline"),
+    )
+
+    for key, label in labels:
+        result = comparisons.get(key)
+
+        if not isinstance(result, dict):
+            continue
+
+        verdict = result.get("verdict", "inconclusive")
+        verdict_style = {
+            "helped": "bold green",
+            "hurt": "bold red",
+            "inconclusive": "yellow",
+        }.get(verdict, "dim")
+
+        table.add_row(
+            label,
+            format_effect(result.get("effect_pp")),
+            format_confidence_interval(result),
+            Text(verdict.capitalize(), style=verdict_style),
+            str(result.get("contributing_tasks", 0)),
+            str(result.get("matched_pairs", 0)),
+            str(result.get("excluded_pairs", 0)),
+        )
+
+    return table
+
+
+def build_statistical_comparison_section(comparison):
+    if not isinstance(comparison, dict):
+        return section(
+            "Statistical comparison",
+            Text("Statistical comparison unavailable.", style="dim"),
+            "cyan",
+        )
+
+    if comparison.get("status") != "available":
+        reason = comparison.get(
+            "unavailable_reason",
+            "Insufficient experiment metadata.",
+        )
+
+        return section(
+            "Statistical comparison",
+            Text(f"Unavailable: {reason}", style="yellow"),
+            "cyan",
+        )
+
+    parts = [
+        Text(
+            "Primary: Skill vs Control  ·  Secondary: Skill vs Baseline",
+            style="dim",
+        ),
+        Text(""),
+        build_statistical_comparison_table(comparison),
+    ]
+
+    comparisons = comparison.get("comparisons", {})
+
+    for key, label in (
+        ("skill_vs_control", "Skill vs Control"),
+        ("skill_vs_baseline", "Skill vs Baseline"),
+    ):
+        result = comparisons.get(key)
+
+        if not isinstance(result, dict):
+            continue
+
+        coverage = result.get("pair_coverage")
+        if coverage is not None:
+            parts.append(
+                Text(
+                    f"{label} coverage: {coverage:.1%} "
+                    f"({result.get('matched_pairs', 0)} matched / "
+                    f"{result.get('scheduled_pairs', 0)} scheduled)",
+                    style="dim",
+                )
+            )
+
+        exclusions = result.get("exclusions_by_reason", {})
+        if exclusions:
+            details = ", ".join(
+                f"{reason}: {count}"
+                for reason, count in sorted(exclusions.items())
+            )
+            parts.append(
+                Text(f"{label} exclusions: {details}", style="dim")
+            )
+
+        if result.get("inference_status") == "insufficient_tasks":
+            parts.append(
+                Text(
+                    f"{label}: inferential CI unavailable; "
+                    f"fewer than 10 contributing tasks.",
+                    style="yellow",
+                )
+            )
+
+            per_task = result.get("per_task", [])
+
+            if per_task:
+                task_table = Table(
+                    expand=True,
+                    box=box.SIMPLE_HEAD,
+                    padding=(0, 1),
+                )
+                task_table.add_column("Task")
+                task_table.add_column("Effect", justify="right")
+                task_table.add_column("Matched", justify="right")
+
+                for item in per_task:
+                    task_table.add_row(
+                        str(item["task_id"]),
+                        format_effect(item["effect_pp"]),
+                        str(item["matched_pairs"]),
+                    )
+
+                parts.append(task_table)
+
+    parts.append(
+        Text(
+            "Effect is the equal-task-weighted difference in "
+            "end-to-end success rates.",
+            style="dim italic",
+        )
+    )
+
+    return section(
+        "Statistical comparison",
+        Group(*parts),
+        "cyan",
+    )
+
+
 def build_footer(metrics):
     parts = []
 
@@ -459,6 +629,11 @@ def display_experiment_report(experiment_file, console=None):
 
     details = load_run_details(experiment)
     metrics = {c: get_metrics(experiment, c, details) for c in CONDITIONS}
+    
+    statistical_comparison = build_statistical_comparison(experiment)
+    statistical_section = build_statistical_comparison_section(
+        statistical_comparison
+    )
 
     narrow = console.width < NARROW_WIDTH
     inner = console.width - 6  # outer border + padding
@@ -485,6 +660,8 @@ def display_experiment_report(experiment_file, console=None):
         build_header(experiment, provider, color),
         Text(""),
         kpis,
+        Text(""),
+        statistical_section,
         Text(""),
         grid_row(console, performance, tokens, narrow, inner),
         grid_row(console, activity, execution, narrow, inner),

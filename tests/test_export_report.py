@@ -3,6 +3,15 @@ import pytest
 from pathlib import Path
 import csv
 import skilltest.export_report as exporter
+from rich.console import Console
+
+from skilltest.archive_report import (
+    build_kpi_cards,
+    build_success_table,
+    build_observation_validity_table,
+    build_grouped_observation_table,
+    build_condition_summary,
+)
 
 
 def test_read_text_artifact_handles_missing_and_available(tmp_path):
@@ -360,6 +369,104 @@ def test_export_txt_report_writes_file(tmp_path, monkeypatch):
         encoding="utf-8"
     )
 
+def test_individual_text_report_includes_statistical_comparison():
+    data = {
+        "report_type": "benchmark_experiment",
+        "summary": {"id": "experiment-1"},
+        "runs": [],
+        "statistical_comparison": {
+            "status": "available",
+            "method": "hierarchical_paired_bootstrap",
+            "confidence_level": 0.95,
+            "comparisons": {
+                "skill_vs_control": {
+                    "priority": "primary",
+                    "comparator": "control",
+                    "effect_pp": 15.0,
+                    "ci_lower_pp": 5.0,
+                    "ci_upper_pp": 25.0,
+                    "verdict": "helped",
+                    "inference_status": "available",
+                    "contributing_tasks": 12,
+                    "matched_pairs": 96,
+                    "scheduled_pairs": 96,
+                    "excluded_pairs": 0,
+                    "pair_coverage": 1.0,
+                    "exclusions_by_reason": {},
+                    "per_task": [],
+                },
+            },
+        },
+    }
+
+    content = exporter.build_individual_text_report(data)
+
+    assert "STATISTICAL COMPARISON" in content
+    assert "Skill Vs Control" in content
+    assert "Effect: 15.0 pp" in content
+    assert "95% CI: [5.0, 25.0]" in content
+    assert "Verdict: helped" in content
+    assert "Matched pairs: 96" in content
+
+def test_individual_html_includes_statistical_comparison(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "report_type": "benchmark_experiment",
+        "generated_at": "2026-12-22T00:00:00+00:00",
+        "summary": {"id": "experiment-1"},
+        "runs": [],
+        "statistical_comparison": {
+            "status": "available",
+            "method": "hierarchical_paired_bootstrap",
+            "confidence_level": 0.95,
+            "bootstrap_resamples": 10000,
+            "comparisons": {
+                "skill_vs_control": {
+                    "priority": "primary",
+                    "comparator": "control",
+                    "effect_pp": 15.0,
+                    "ci_lower_pp": 5.0,
+                    "ci_upper_pp": 25.0,
+                    "verdict": "helped",
+                    "inference_status": "available",
+                    "contributing_tasks": 12,
+                    "matched_pairs": 96,
+                    "scheduled_pairs": 96,
+                    "excluded_pairs": 0,
+                    "pair_coverage": 1.0,
+                    "exclusions_by_reason": {},
+                    "per_task": [],
+                },
+            },
+        },
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_experiment_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_html_report(
+        tmp_path,
+        "experiment-1",
+        "benchmark_experiment",
+    )
+
+    content = output.read_text(encoding="utf-8")
+
+    assert "Statistical comparison" in content
+    assert "skill_vs_control" in content
+    assert '"effect_pp": 15.0' in content
+    assert '"verdict": "helped"' in content
+    assert '"method": "hierarchical_paired_bootstrap"' in content
+
+    # Verify the client-side renderer formats the comparison.
+    assert 'name.replace(/_/g, " ").toUpperCase()' in content
+    assert '`${display(r.effect_pp)} pp`' in content
+
 def test_build_run_export_resolves_symlinked_result_directory(tmp_path):
     root = tmp_path / "runs"
     actual_dir = root / "actual"
@@ -542,6 +649,60 @@ def test_build_run_report_export(tmp_path, monkeypatch):
     assert result["run"]["record"]["run_id"] == "run-1"
     assert result["run"]["artifacts"]["agent_response"]["content"] == "Completed"
 
+def test_export_individual_csv_report_includes_statistical_comparisons(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "runs": [],
+        "statistical_comparison": {
+            "status": "available",
+            "method": "hierarchical_paired_bootstrap",
+            "confidence_level": 0.95,
+            "comparisons": {
+                "skill_vs_control": {
+                    "priority": "primary",
+                    "comparator": "control",
+                    "effect_pp": 15.0,
+                    "ci_lower_pp": 5.0,
+                    "ci_upper_pp": 25.0,
+                    "verdict": "helped",
+                    "inference_status": "available",
+                    "contributing_tasks": 12,
+                    "matched_pairs": 96,
+                    "scheduled_pairs": 96,
+                    "excluded_pairs": 0,
+                    "pair_coverage": 1.0,
+                    "condition_coverage": {},
+                    "exclusions_by_reason": {},
+                },
+            },
+        },
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_experiment_report_export",
+        lambda *_: data,
+    )
+
+    output = exporter.export_individual_csv_report(
+        tmp_path,
+        "experiment-1",
+        "benchmark_experiment",
+    )
+
+    with output.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+
+    assert len(rows) == 1
+    assert rows[0]["record_type"] == "statistical_comparison"
+    assert rows[0]["comparison_name"] == "skill_vs_control"
+    assert rows[0]["effect_pp"] == "15.0"
+    assert rows[0]["ci_lower_pp"] == "5.0"
+    assert rows[0]["ci_upper_pp"] == "25.0"
+    assert rows[0]["verdict"] == "helped"
+    assert rows[0]["matched_pairs"] == "96"
 
 def test_build_run_report_export_rejects_unknown_id(tmp_path, monkeypatch):
     monkeypatch.setattr(
@@ -600,6 +761,11 @@ def test_build_experiment_report_export(tmp_path, monkeypatch):
     assert result["artifacts"]["manifest"]["data"] == manifest
     assert len(result["runs"]) == 1
     assert result["runs"][0]["record"]["run_id"] == "run-1"
+    assert result["statistical_comparison"]["status"] == "unavailable"
+    assert result["statistical_comparison"]["method"] == (
+        "hierarchical_paired_bootstrap"
+    )
+    assert result["statistical_comparison"]["comparisons"] == {}
 
 
 def test_build_experiment_report_export_rejects_unknown_id(
@@ -624,19 +790,19 @@ def test_build_archive_export_includes_experiment_artifacts(
     tmp_path,
     monkeypatch,
 ):
-    experiment = {
-        "id": "exp-1",
-        "task": "hello_world",
-        "run_count": 1,
-        "status": "completed",
-    }
+    experiments = [
+        {"id": "exp-1", "task": "hello_world", "run_count": 1,
+         "status": "completed"},
+        {"id": "exp-2", "task": "buggy_calculator", "run_count": 1,
+         "status": "completed"},
+    ]
 
     monkeypatch.setattr(
         exporter,
         "discover_archive",
         lambda **kwargs: {
             "runs": {},
-            "experiments": [experiment],
+            "experiments": experiments,
             "inventory": {},
             "issues": {},
         },
@@ -646,23 +812,46 @@ def test_build_archive_export_includes_experiment_artifacts(
         "calculate_summary",
         lambda runs: {"total_runs": len(runs)},
     )
+
+    def load_artifacts(root, experiment_id):
+        if experiment_id == "exp-1":
+            return {
+                "experiment": {
+                    "status": "available",
+                    "data": {"id": "exp-1"},
+                },
+                "manifest": {"status": "missing", "data": None},
+            }
+        return {
+            "experiment": {"status": "missing", "data": None},
+            "manifest": {"status": "missing", "data": None},
+        }
+
+    monkeypatch.setattr(
+        exporter, "load_experiment_artifacts", load_artifacts
+    )
+
     monkeypatch.setattr(
         exporter,
-        "load_experiment_artifacts",
-        lambda root, experiment_id: {
-            "experiment": {"status": "available", "data": {"id": experiment_id}},
-            "manifest": {"status": "missing", "data": None},
+        "build_statistical_comparison",
+        lambda data: {
+            "status": "available",
+            "experiment_id": data["id"],
         },
     )
 
     result = exporter.build_archive_export(tmp_path)
 
-    assert len(result["experiments"]) == 1
-    assert result["experiments"][0]["summary"] == experiment
-    assert result["experiments"][0]["artifacts"]["experiment"]["data"] == {
-        "id": "exp-1"
+    assert len(result["experiments"]) == 2
+
+    first, second = result["experiments"]
+
+    assert first["statistical_comparison"] == {
+        "status": "available",
+        "experiment_id": "exp-1",
     }
-    assert result["experiments"][0]["artifacts"]["manifest"]["status"] == "missing"
+    assert second["statistical_comparison"]["status"] == "unavailable"
+    assert second["statistical_comparison"]["comparisons"] == {}
 
 def test_export_individual_json_report_writes_file(tmp_path, monkeypatch):
     monkeypatch.setattr(
@@ -784,11 +973,15 @@ def test_export_individual_experiment_csv_report_writes_file(
     with output.open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))
 
-    assert len(rows) == 2
+    assert len(rows) == 3
+    assert rows[0]["record_type"] == "run"
+    assert rows[1]["record_type"] == "run"
     assert rows[0]["run_id"] == "run-1"
     assert rows[1]["run_id"] == "run-2"
     assert rows[1]["end_to_end_success"] == "False"
     assert rows[1]["total_tokens"] == "40"
+    assert rows[2]["record_type"] == "statistical_comparison"
+    assert rows[2]["comparison_status"] == "unavailable"
 
 def test_export_individual_csv_report_rejects_unsupported_type(tmp_path):
     with pytest.raises(
@@ -801,6 +994,107 @@ def test_export_individual_csv_report_rejects_unsupported_type(tmp_path):
             "archive",
  
         )
+
+
+def test_archive_csv_includes_runs_and_multiple_experiment_comparisons(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **kwargs: {
+            "runs": [
+                {
+                    "record": {
+                        "run_id": "run-1",
+                        "task_id": "task-a",
+                        "end_to_end_success": True,
+                        "_total_tokens": 100,
+                    },
+                },
+                {
+                    "record": {
+                        "run_id": "run-2",
+                        "task_id": "task-b",
+                        "end_to_end_success": False,
+                        "_total_tokens": 40,
+                    },
+                },
+            ],
+            "experiments": [
+                {
+                    "summary": {"id": "exp-1"},
+                    "statistical_comparison": {
+                        "status": "available",
+                        "method": "hierarchical_paired_bootstrap",
+                        "confidence_level": 0.95,
+                        "comparisons": {
+                            "skill_vs_control": {
+                                "priority": "primary",
+                                "comparator": "control",
+                                "effect_pp": 15.0,
+                                "ci_lower_pp": 5.0,
+                                "ci_upper_pp": 25.0,
+                                "verdict": "helped",
+                                "matched_pairs": 96,
+                            },
+                        },
+                    },
+                },
+                {
+                    "summary": {"id": "exp-2"},
+                    "statistical_comparison": {
+                        "status": "unavailable",
+                        "method": "hierarchical_paired_bootstrap",
+                        "confidence_level": 0.95,
+                        "unavailable_reason": "Original artifact is missing.",
+                        "comparisons": {},
+                    },
+                },
+            ],
+        },
+    )
+
+    output = exporter.export_csv_report(tmp_path)
+
+    with output.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+
+    assert len(rows) == 4
+
+    # Existing run rows are preserved.
+    run_rows = [r for r in rows if r["record_type"] == "run"]
+    assert len(run_rows) == 2
+    assert run_rows[0]["run_id"] == "run-1"
+    assert run_rows[0]["total_tokens"] == "100"
+    assert run_rows[1]["run_id"] == "run-2"
+    assert run_rows[1]["end_to_end_success"] == "False"
+    assert run_rows[1]["total_tokens"] == "40"
+
+    # Available comparisons remain associated with their experiment.
+    available_rows = [
+        r for r in rows
+        if r["record_type"] == "statistical_comparison"
+        and r["comparison_status"] == "available"
+    ]
+    assert len(available_rows) == 1
+    assert available_rows[0]["experiment_id"] == "exp-1"
+    assert available_rows[0]["comparison_name"] == "skill_vs_control"
+    assert available_rows[0]["effect_pp"] == "15.0"
+    assert available_rows[0]["verdict"] == "helped"
+
+    # Unavailable comparisons are represented independently.
+    unavailable_rows = [
+        r for r in rows
+        if r["record_type"] == "statistical_comparison"
+        and r["comparison_status"] == "unavailable"
+    ]
+    assert len(unavailable_rows) == 1
+    assert unavailable_rows[0]["experiment_id"] == "exp-2"
+    assert unavailable_rows[0]["unavailable_reason"] == (
+        "Original artifact is missing."
+    )
 
 
 def test_export_individual_txt_report_writes_run_report(
@@ -929,6 +1223,52 @@ def test_export_individual_txt_report_rejects_unsupported_type(
             "archive",
  
         )
+
+
+def test_build_text_report_includes_archive_statistical_comparisons():
+    report = exporter.build_text_report({
+        "generated_at": "test",
+        "summary": {"total_runs": 1},
+        "experiments": [
+            {
+                "summary": {"id": "exp-1", "task": "hello"},
+                "statistical_comparison": {
+                    "status": "available",
+                    "method": "hierarchical_paired_bootstrap",
+                    "confidence_level": 0.95,
+                    "comparisons": {
+                        "skill_vs_control": {
+                            "effect_pp": 15.0,
+                            "ci_lower_pp": 5.0,
+                            "ci_upper_pp": 25.0,
+                            "verdict": "helped",
+                            "matched_pairs": 96,
+                        },
+                    },
+                },
+            },
+            {
+                "summary": {"id": "exp-2", "task": "calculator"},
+                "statistical_comparison": {
+                    "status": "unavailable",
+                    "method": "hierarchical_paired_bootstrap",
+                    "unavailable_reason": "Original artifact is missing.",
+                    "comparisons": {},
+                },
+            },
+        ],
+        "runs": [],
+        "issues": {},
+    })
+
+    assert "exp-1" in report
+    assert "exp-2" in report
+    assert "STATISTICAL COMPARISON" in report
+    assert "Skill Vs Control" in report
+    assert "Effect: 15.0 pp" in report
+    assert "95% CI: [5.0, 25.0]" in report
+    assert "Verdict: helped" in report
+    assert "Original artifact is missing." in report
 
 
 def test_export_individual_html_report_writes_run_report(
@@ -2111,6 +2451,74 @@ def test_archive_html_ignores_non_boolean_evaluation_results(
     assert 'evalPassed: r.evaluation_passed ?? null' not in content
     assert 'typeof r.evaluation_passed === "boolean"' in content
 
+
+def test_archive_html_includes_experiment_statistical_comparisons(
+    tmp_path,
+    monkeypatch,
+):
+    data = {
+        "generated_at": "test",
+        "summary": {},
+        "inventory": {},
+        "issues": {},
+        "runs": [],
+        "experiments": [
+            {
+                "summary": {"id": "exp-1"},
+                "artifacts": {},
+                "statistical_comparison": {
+                    "status": "available",
+                    "method": "hierarchical_paired_bootstrap",
+                    "confidence_level": 0.95,
+                    "comparisons": {
+                        "skill_vs_control": {
+                            "priority": "primary",
+                            "comparator": "control",
+                            "effect_pp": 15.0,
+                            "ci_lower_pp": 5.0,
+                            "ci_upper_pp": 25.0,
+                            "verdict": "helped",
+                        },
+                    },
+                },
+            },
+            {
+                "summary": {"id": "exp-2"},
+                "artifacts": {},
+                "statistical_comparison": {
+                    "status": "unavailable",
+                    "method": "hierarchical_paired_bootstrap",
+                    "confidence_level": 0.95,
+                    "unavailable_reason": "Original artifact is missing.",
+                    "comparisons": {},
+                },
+            },
+        ],
+    }
+
+    monkeypatch.setattr(
+        exporter,
+        "build_archive_export",
+        lambda **_: data,
+    )
+
+    output = exporter.export_html_report(tmp_path)
+    content = output.read_text(encoding="utf-8")
+
+    # The archive renderer includes the comparison section per experiment.
+    assert '"statistical_comparison"' in content
+    assert '"id": "exp-1"' in content
+    assert '"id": "exp-2"' in content
+    assert '"effect_pp": 15.0' in content
+    assert '"verdict": "helped"' in content
+    assert "Original artifact is missing." in content
+
+    # The client-side renderer actually consumes the per-experiment data.
+    assert "function statisticalComparisonBlock(comparisonData)" in content
+    assert "statisticalComparisonBlock(item.statistical_comparison)" in content
+    assert '"Statistical comparison"' in content
+
+
 def test_archive_html_handles_malformed_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(
         exporter,
@@ -2265,3 +2673,507 @@ def test_discover_archive_defaults_legacy_experiment_to_single(tmp_path):
     assert discovered["experiment_type"] == "single"
     assert discovered["tasks"] == []
     assert discovered["task"] == "hello_world"
+
+def test_build_experiment_report_export_uses_canonical_experiment_data(
+    tmp_path,
+    monkeypatch,
+):
+    experiment_data = {
+        "task_id": "task-1",
+        "repetitions": 2,
+        "seed": 42,
+        "tasks": [{"task_id": "task-1"}],
+    }
+
+    experiment_dir = tmp_path / "experiments" / "experiment-1"
+    experiment_dir.mkdir(parents=True)
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps(experiment_data),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda *args, **kwargs: {
+            "runs": {},
+            "experiments": [{"id": "experiment-1"}],
+        },
+    )
+
+    expected_comparison = {
+        "schema_version": 1,
+        "status": "available",
+        "comparisons": {"skill_vs_control": {"effect_pp": 15.0}},
+    }
+    received = {}
+
+    def fake_build_comparison(data):
+        received["experiment"] = data
+        return expected_comparison
+
+    monkeypatch.setattr(
+        exporter,
+        "build_statistical_comparison",
+        fake_build_comparison,
+    )
+
+    result = exporter.build_experiment_report_export(
+        tmp_path,
+        "experiment-1",
+    )
+
+    assert received["experiment"] == experiment_data
+    assert result["statistical_comparison"] is expected_comparison
+
+@pytest.mark.parametrize("artifact_status", ["missing", "unreadable"])
+def test_build_experiment_report_export_without_readable_artifact(
+    tmp_path,
+    monkeypatch,
+    artifact_status,
+):
+    monkeypatch.setattr(
+        exporter,
+        "discover_archive",
+        lambda *args, **kwargs: {
+            "runs": {},
+            "experiments": [{"id": "experiment-1"}],
+        },
+    )
+
+    monkeypatch.setattr(
+        exporter,
+        "load_experiment_artifacts",
+        lambda *args, **kwargs: {
+            "experiment": {
+                "status": artifact_status,
+                "data": None,
+            },
+            "manifest": {
+                "status": "missing",
+                "data": None,
+            },
+        },
+    )
+
+    def unexpected_comparison_call(*args, **kwargs):
+        raise AssertionError(
+            "Statistics must not be calculated without canonical data."
+        )
+
+    monkeypatch.setattr(
+        exporter,
+        "build_statistical_comparison",
+        unexpected_comparison_call,
+    )
+
+    result = exporter.build_experiment_report_export(
+        tmp_path,
+        "experiment-1",
+    )
+
+    comparison = result["statistical_comparison"]
+
+    assert comparison["status"] == "unavailable"
+    assert comparison["comparisons"] == {}
+    assert comparison["sampling_unit"] == "task"
+    assert comparison["task_weighting"] == "equal"
+    assert result["artifacts"]["experiment"]["status"] == artifact_status
+
+def test_calculate_summary_separates_valid_and_invalid_observations():
+    runs = {
+        "run-1": {
+            "observation_valid": True,
+            "end_to_end_success": True,
+            "condition": "skill",
+            "provider": "groq",
+            "model": "model-a",
+            "task_id": "task-a",
+        },
+        "run-2": {
+            "observation_valid": True,
+            "end_to_end_success": False,
+            "condition": "skill",
+            "provider": "groq",
+            "model": "model-a",
+            "task_id": "task-a",
+        },
+        "run-3": {
+            "observation_valid": False,
+            "end_to_end_success": False,
+            "failure_category": "timeout",
+            "condition": "control",
+            "provider": "gemini",
+            "model": "model-b",
+            "task_id": "task-b",
+        },
+    }
+
+    summary = exporter.calculate_summary(runs)
+
+    assert summary["valid_observations"] == 2
+    assert summary["invalid_observations"] == 1
+    assert summary["valid_observation_passes"] == 1
+    assert summary["valid_observation_pass_rate"] == 0.5
+    assert summary["invalid_observation_categories"] == {
+        "timeout": 1,
+    }
+
+
+def test_calculate_summary_defaults_legacy_runs_to_valid():
+    summary = exporter.calculate_summary({
+        "run-1": {
+            "end_to_end_success": True,
+        },
+        "run-2": {
+            "end_to_end_success": False,
+        },
+    })
+
+    assert summary["valid_observations"] == 2
+    assert summary["invalid_observations"] == 0
+    assert summary["valid_observation_passes"] == 1
+    assert summary["valid_observation_pass_rate"] == 0.5
+
+
+def test_calculate_summary_handles_unknown_valid_end_to_end_outcome():
+    summary = exporter.calculate_summary({
+        "run-1": {
+            "observation_valid": True,
+            "agent_success": None,
+            "evaluation_passed": None,
+        },
+        "run-2": {
+            "observation_valid": False,
+            "failure_category": "infrastructure",
+        },
+    })
+
+    assert summary["valid_observations"] == 1
+    assert summary["invalid_observations"] == 1
+    assert summary["valid_observation_passes"] == 0
+    assert summary["valid_observation_pass_rate"] == 0.0
+
+
+def test_calculate_summary_groups_observations():
+    summary = exporter.calculate_summary({
+        "run-1": {
+            "observation_valid": True,
+            "end_to_end_success": True,
+            "condition": "skill",
+            "provider": "groq",
+            "model": "model-a",
+            "task_id": "task-a",
+        },
+        "run-2": {
+            "observation_valid": False,
+            "failure_category": "timeout",
+            "condition": "skill",
+            "provider": "groq",
+            "model": "model-a",
+            "task_id": "task-a",
+        },
+        "run-3": {
+            "observation_valid": True,
+            "end_to_end_success": False,
+            "condition": "control",
+            "provider": "gemini",
+            "model": "model-b",
+            "task_id": "task-b",
+        },
+    })
+
+    skill = summary["by_condition"]["skill"]
+
+    assert skill["observations"] == 2
+    assert skill["valid_observations"] == 1
+    assert skill["invalid_observations"] == 1
+    assert skill["valid_observation_passes"] == 1
+    assert skill["valid_observation_pass_rate"] == 1.0
+
+    assert summary["by_provider"]["groq"]["observations"] == 2
+    assert summary["by_model"]["model-b"]["observations"] == 1
+    assert summary["by_task"]["task-a"]["observations"] == 2
+
+
+def test_calculate_summary_groups_missing_metadata_as_unknown():
+    summary = exporter.calculate_summary({
+        "run-1": {
+            "observation_valid": True,
+            "end_to_end_success": True,
+        },
+    })
+
+    assert summary["by_condition"]["Unknown"]["observations"] == 1
+    assert summary["by_provider"]["Unknown"]["observations"] == 1
+    assert summary["by_model"]["Unknown"]["observations"] == 1
+    assert summary["by_task"]["Unknown"]["observations"] == 1
+
+
+def test_calculate_summary_empty_archive():
+    summary = exporter.calculate_summary({})
+
+    assert summary["runs"] == 0
+    assert summary["valid_observations"] == 0
+    assert summary["invalid_observations"] == 0
+    assert summary["valid_observation_passes"] == 0
+    assert summary["valid_observation_pass_rate"] is None
+    assert summary["invalid_observation_categories"] == {}
+    assert summary["by_condition"] == {}
+    assert summary["by_provider"] == {}
+    assert summary["by_model"] == {}
+    assert summary["by_task"] == {}
+
+def test_discover_archive_merges_experiment_run_metadata(tmp_path):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    result_dir = experiment_dir / "runs" / "run-1"
+    result_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [{
+                "run_id": "run-1",
+                "task_id": "task-a",
+                "repetition": 2,
+                "observation_valid": False,
+                "failure_stage": "execution",
+                "evaluation_failure_category": "timeout",
+                "fatal_error": True,
+                "failure_category": "infrastructure",
+                "end_to_end_success": False,
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    (result_dir / "result.json").write_text(
+        json.dumps({
+            "run_id": "run-1",
+            "agent_success": None,
+            "evaluation_passed": None,
+        }),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+    record = archive["runs"]["run-1"]
+
+    assert record["task_id"] == "task-a"
+    assert record["repetition"] == 2
+    assert record["observation_valid"] is False
+    assert record["failure_stage"] == "execution"
+    assert record["evaluation_failure_category"] == "timeout"
+    assert record["fatal_error"] is True
+    assert record["failure_category"] == "infrastructure"
+    assert record["end_to_end_success"] is False
+
+
+def test_discover_archive_defaults_legacy_experiment_run_to_valid(
+    tmp_path,
+):
+    experiment_dir = tmp_path / "experiments" / "exp-1"
+    result_dir = experiment_dir / "runs" / "run-1"
+    result_dir.mkdir(parents=True)
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps({
+            "experiment_id": "exp-1",
+            "runs": [{"run_id": "run-1"}],
+        }),
+        encoding="utf-8",
+    )
+
+    (result_dir / "result.json").write_text(
+        json.dumps({"run_id": "run-1"}),
+        encoding="utf-8",
+    )
+
+    archive = exporter.discover_archive(tmp_path)
+
+    assert archive["runs"]["run-1"]["observation_valid"] is True
+
+def test_build_kpi_cards_shows_validity_counts():
+    summary = {
+        "runs": 12,
+        "valid_observations": 9,
+        "invalid_observations": 3,
+        "end_to_end": 7,
+        "end_to_end_evaluated": 9,
+        "total_tokens": 1500,
+    }
+
+    cards = build_kpi_cards(summary, 2, "blue")
+
+    rendered = Console(record=True, width=120)
+    for card in cards:
+        rendered.print(card)
+
+    output = rendered.export_text()
+
+    assert "Valid observations" in output
+    assert "Invalid observations" in output
+    assert "9" in output
+    assert "3" in output
+
+def test_build_success_table_includes_valid_observation_rate():
+    summary = {
+        "execution_successes": 7,
+        "execution_evaluated": 9,
+        "evaluation_passed": 8,
+        "evaluated": 9,
+        "end_to_end": 6,
+        "end_to_end_evaluated": 9,
+        "valid_observation_passes": 5,
+        "valid_observations": 7,
+    }
+
+    table = build_success_table(summary)
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "Valid observation E2E" in output
+    assert "5" in output
+    assert "7" in output
+    assert "71.4%" in output
+
+def test_build_observation_validity_table_shows_invalid_categories():
+    summary = {
+        "valid_observations": 8,
+        "invalid_observations": 2,
+        "valid_observation_passes": 6,
+        "valid_observation_pass_rate": 0.75,
+        "invalid_observation_categories": {
+            "timeout": 1,
+            "infrastructure_error": 1,
+        },
+    }
+
+    table = build_observation_validity_table(summary)
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "Valid observations" in output
+    assert "Invalid observations" in output
+    assert "75.0%" in output
+    assert "timeout" in output
+    assert "infrastructure_error" in output
+
+
+def test_build_observation_validity_table_handles_empty_archive():
+    summary = {
+        "valid_observations": 0,
+        "invalid_observations": 0,
+        "valid_observation_passes": 0,
+        "valid_observation_pass_rate": None,
+        "invalid_observation_categories": {},
+    }
+
+    table = build_observation_validity_table(summary)
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "N/A" in output
+    assert "0" in output
+
+def test_build_grouped_observation_table_shows_counts_and_rate():
+    groups = {
+        "groq": {
+            "observations": 10,
+            "valid_observations": 8,
+            "invalid_observations": 2,
+            "valid_observation_passes": 6,
+            "valid_observation_pass_rate": 0.75,
+        },
+        "gemini": {
+            "observations": 5,
+            "valid_observations": 5,
+            "invalid_observations": 0,
+            "valid_observation_passes": 4,
+            "valid_observation_pass_rate": 0.8,
+        },
+    }
+
+    table = build_grouped_observation_table(groups, "Provider")
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "Provider" in output
+    assert "Observations" in output
+    assert "Valid" in output
+    assert "Invalid" in output
+    assert "groq" in output
+    assert "gemini" in output
+    assert "75.0%" in output
+    assert "80.0%" in output
+
+
+def test_build_grouped_observation_table_handles_empty_groups():
+    table = build_grouped_observation_table({}, "Task")
+
+    rendered = Console(record=True, width=120)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "No data" in output
+
+def test_build_condition_summary_separates_valid_and_invalid_runs():
+    runs = {
+        "run-1": {
+            "condition": "skill",
+            "observation_valid": True,
+            "agent_success": True,
+            "evaluation_passed": True,
+            "end_to_end_success": True,
+            "_total_tokens": 100,
+        },
+        "run-2": {
+            "condition": "skill",
+            "observation_valid": False,
+            "failure_category": "timeout",
+            "agent_success": False,
+            "_total_tokens": 50,
+        },
+        "run-3": {
+            "condition": "baseline",
+            "observation_valid": True,
+            "agent_success": False,
+            "evaluation_passed": True,
+            "end_to_end_success": False,
+            "_total_tokens": 75,
+        },
+        "run-4": {
+            "condition": "other",
+            "observation_valid": True,
+            "agent_success": True,
+            "evaluation_passed": True,
+            "end_to_end_success": True,
+            "_total_tokens": 25,
+        },
+    }
+
+    table = build_condition_summary(runs)
+
+    rendered = Console(record=True, width=140)
+    rendered.print(table)
+    output = rendered.export_text()
+
+    assert "Condition" in output
+    assert "Valid E2E pass rate" in output
+    assert "Skill" in output
+    assert "Baseline" in output
+    assert "other" in output
+
+    # Skill: 2 runs, 1 valid, 1 invalid, 100% valid pass rate.
+    assert "100.0%" in output
+
+    # Baseline: 1 valid observation, 0 successful.
+    assert "0.0%" in output

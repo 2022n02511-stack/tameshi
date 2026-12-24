@@ -1,6 +1,6 @@
 # Reports
 
-Tameshi automatically saves benchmark runs, experiments, multi-agent analysis results, and orchestration reports. The report management commands let you discover, inspect, and export these results.
+Tameshi automatically saves benchmark runs and controlled experiments. The report management commands let you discover, inspect, and export these results.
 
 ## Default storage location
 
@@ -30,14 +30,12 @@ tameshi reports list
 
 Tameshi displays the report type, status, ID, and date. Results are sorted newest first.
 
-Four report types are supported:
+Two benchmark report types are supported:
 
 | Type | Description |
 |---|---|
 | `benchmark_run` | Individual benchmark execution |
 | `benchmark_experiment` | Controlled baseline/skill/control experiment |
-| `analysis` | Multi-agent analysis report |
-| `orchestration` | Multi-agent orchestration report |
 
 ### Filter by report type
 
@@ -45,14 +43,7 @@ Use `--type` to narrow the listing:
 
 ```bash
 tameshi reports list --type benchmark_run
-```
-
-Other examples:
-
-```bash
 tameshi reports list --type benchmark_experiment
-tameshi reports list --type analysis
-tameshi reports list --type orchestration
 ```
 
 ## View a report
@@ -75,6 +66,28 @@ If an ID is ambiguous between a benchmark run and an experiment, specify the typ
 tameshi reports show REPORT_ID --type benchmark_run
 ```
 
+### Experiment audit
+
+Use `--summary-only` to display the experiment audit without individual run details:
+
+```bash
+tameshi reports show EXPERIMENT_ID --summary-only
+```
+
+Experiment reports include statistical comparisons:
+
+- **Skill vs control** — the primary comparison.
+- **Skill vs baseline** — the secondary comparison.
+- Estimated effect in percentage points.
+- Confidence interval and verdict when sufficient evidence is available.
+- Matched-pair coverage and excluded observations.
+
+The statistical comparison uses paired task/repetition observations and hierarchical paired bootstrap inference. Missing, invalid, duplicate, and infrastructure-failed observations are accounted for rather than automatically treated as failures.
+
+A comparison can be inconclusive when there are no valid matched pairs, fewer than the minimum required contributing tasks, or when its confidence interval includes zero. An inconclusive result does not establish that two conditions are equivalent.
+
+See the [Statistical Comparison Methodology](statistical-methodology.md) for the method, assumptions, and limitations.
+
 ### Full artifact details
 
 Add `--full` to include complete prompts, responses, and tool arguments:
@@ -83,11 +96,17 @@ Add `--full` to include complete prompts, responses, and tool arguments:
 tameshi reports show RUN_ID --full
 ```
 
-The current `show` command supports individual benchmark runs and benchmark experiments. Analysis and orchestration reports can be discovered and listed, but are not currently supported by this command.
+For experiments:
+
+```bash
+tameshi reports show EXPERIMENT_ID --full
+```
+
+The `show` command supports individual benchmark runs and benchmark experiments.
 
 ## Export reports
 
-Tameshi supports several export formats, depending on the report type.
+Tameshi supports JSON, HTML, TXT, and CSV exports for benchmark runs, experiments, and archives. Comparison exports support CSV.
 
 ### Export an archive
 
@@ -106,15 +125,17 @@ Supported archive formats:
 - `txt`
 - `csv`
 
-For example, export a CSV archive:
+For example:
 
 ```bash
 tameshi reports export --type archive --format csv
 ```
 
+Archive reports provide an overview of recorded benchmark results. Their aggregate statistics are descriptive; use individual experiment comparisons for controlled statistical conclusions.
+
 ### Export an individual benchmark report
 
-Individual benchmark runs and experiments currently support JSON export only:
+Export a benchmark run:
 
 ```bash
 tameshi reports export RUN_ID \
@@ -122,17 +143,19 @@ tameshi reports export RUN_ID \
   --format json
 ```
 
-For an experiment:
+Export an experiment:
 
 ```bash
 tameshi reports export EXPERIMENT_ID \
   --type benchmark_experiment \
-  --format json
+  --format html
 ```
+
+Both report types support JSON, HTML, TXT, and CSV formats. Experiment exports include the statistical comparison when available.
 
 ### Export comparison results
 
-Comparison exports currently support CSV only:
+Comparison exports support CSV:
 
 ```bash
 tameshi reports export \
@@ -158,11 +181,9 @@ If omitted, Tameshi selects its default output location.
 | Report type | JSON | HTML | TXT | CSV |
 |---|:---:|:---:|:---:|:---:|
 | Archive | Yes | Yes | Yes | Yes |
-| Individual benchmark run | Yes | No | No | No |
-| Benchmark experiment | Yes | No | No | No |
+| Individual benchmark run | Yes | Yes | Yes | Yes |
+| Benchmark experiment | Yes | Yes | Yes | Yes |
 | Comparison | No | No | No | Yes |
-
-Analysis and orchestration reports are discoverable through the report manager, but do not currently have dedicated `reports show` or `reports export` options.
 
 ## Related commands
 
@@ -186,3 +207,5 @@ tameshi --experiment-details EXPERIMENT_ID
 ```
 
 Use `tameshi --help` for the complete command reference.
+
+Multi-agent analysis and orchestration reports are managed separately through `tameshi-agents`.

@@ -162,8 +162,36 @@ def test_reports_show_benchmark_experiment(monkeypatch):
         runs_dir="/tmp/runs",
         experiment_id="experiment-123",
         full=True,
+        summary_only=False,
     )
 
+def test_reports_show_benchmark_experiment_summary_only(monkeypatch):
+    report = {
+        "id": "experiment-123",
+        "type": "benchmark_experiment",
+    }
+    monkeypatch.setattr(cli, "discover_reports", lambda _: [report])
+
+    display = MagicMock()
+    monkeypatch.setattr(cli, "display_experiment_artifacts", display)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tameshi", "reports", "show", "experiment-123",
+            "--runs-dir", "/tmp/runs", "--summary-only",
+        ],
+    )
+
+    cli.main()
+
+    display.assert_called_once_with(
+        runs_dir="/tmp/runs",
+        experiment_id="experiment-123",
+        full=False,
+        summary_only=True,
+    )
 
 def test_reports_show_unknown_id(monkeypatch):
     monkeypatch.setattr(cli, "discover_reports", lambda _: [])
@@ -803,3 +831,31 @@ def test_reports_list_shows_only_benchmark_reports(monkeypatch, capsys):
     assert "analysis-1" not in output
     assert "orch-1" not in output
     assert "2 report(s) found." in output
+
+@pytest.mark.parametrize(
+    ("report_type", "expected_id", "unexpected_id"),
+    [
+        ("benchmark_run", "run-1", "exp-1"),
+        ("benchmark_experiment", "exp-1", "run-1"),
+    ],
+)
+def test_reports_list_filters_by_type(
+    monkeypatch, capsys, report_type, expected_id, unexpected_id
+):
+    reports = [
+        {"id": "run-1", "type": "benchmark_run", "status": "completed"},
+        {"id": "exp-1", "type": "benchmark_experiment", "status": "completed"},
+    ]
+    monkeypatch.setattr(cli, "discover_reports", lambda _: reports)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tameshi", "reports", "list", "--type", report_type],
+    )
+
+    cli.main()
+
+    output = capsys.readouterr().out
+    assert expected_id in output
+    assert unexpected_id not in output
+    assert "1 report(s) found." in output

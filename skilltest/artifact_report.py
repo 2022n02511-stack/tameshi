@@ -6,7 +6,9 @@ from rich.console import Console, Group
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
-
+from skilltest.statistical_comparison import (
+    build_statistical_comparison as calculate_statistical_comparison,
+)
 from skilltest.charts import PROVIDER_COLORS, DEFAULT_PROVIDER_COLOR
 
 
@@ -335,6 +337,191 @@ def build_task_summary(experiment):
 
     return table
 
+def build_statistical_comparison_panel(experiment):
+    """Render shared statistical comparison results for an experiment."""
+    comparison = calculate_statistical_comparison(experiment)
+
+    if comparison.get("status") != "available":
+        reason = comparison.get(
+            "unavailable_reason",
+            "Statistical comparison is unavailable.",
+        )
+        return section(
+            "Statistical comparison",
+            Text(str(reason), style="yellow"),
+            "yellow",
+        )
+
+    def display(value, suffix=""):
+        if value is None:
+            return "N/A"
+        return f"{value}{suffix}"
+
+    def percentage(value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+        ):
+            return "N/A"
+        return f"{value * 100:.1f}%"
+
+    def effect(value):
+        return display(
+            f"{value:.2f}" if isinstance(value, (int, float))
+            and not isinstance(value, bool) else value,
+            " pp" if value is not None else "",
+        )
+
+    panels = []
+
+    comparisons = comparison.get("comparisons", {})
+    if not isinstance(comparisons, dict):
+        comparisons = {}
+
+    for name, result in comparisons.items():
+        if not isinstance(result, dict):
+            continue
+
+        table = make_table([
+            ("Metric", {"style": "bold"}),
+            ("Value", {"overflow": "fold"}),
+        ])
+
+        lower = result.get("ci_lower_pp")
+        upper = result.get("ci_upper_pp")
+
+        ci = (
+            f"[{lower:.2f}, {upper:.2f}] pp"
+            if all(
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                for value in (lower, upper)
+            )
+            else "N/A"
+        )
+
+        verdict = str(result.get("verdict", "inconclusive"))
+        verdict_color = {
+            "helped": "green",
+            "hurt": "red",
+            "inconclusive": "yellow",
+        }.get(verdict, "white")
+
+        fields = [
+            ("Priority", result.get("priority")),
+            ("Comparator", result.get("comparator")),
+            ("Effect", effect(result.get("effect_pp"))),
+            ("95% confidence interval", ci),
+            ("Verdict", Text(verdict.capitalize(), style=verdict_color)),
+            ("Inference status", result.get("inference_status")),
+            ("Contributing tasks", result.get("contributing_tasks")),
+            ("Matched pairs", result.get("matched_pairs")),
+            ("Scheduled pairs", result.get("scheduled_pairs")),
+            ("Excluded pairs", result.get("excluded_pairs")),
+            ("Pair coverage", percentage(result.get("pair_coverage"))),
+        ]
+
+        for label, value in fields:
+            table.add_row(label, cell(value))
+
+        details = [table]
+
+        # Pair exclusions.
+        exclusions = result.get("exclusions_by_reason", {})
+        if isinstance(exclusions, dict) and exclusions:
+            exclusion_table = make_table([
+                ("Exclusion reason", {"style": "bold"}),
+                ("Count", {"justify": "right"}),
+            ])
+
+            for reason, count in sorted(exclusions.items()):
+                exclusion_table.add_row(str(reason), cell(count))
+
+            details.append(
+                section("Excluded pairs", exclusion_table, "yellow")
+            )
+
+        # Condition-specific observation coverage.
+        coverage = result.get("condition_coverage", {})
+        if isinstance(coverage, dict) and coverage:
+            coverage_table = make_table([
+                ("Condition", {"style": "bold"}),
+                ("Scheduled", {"justify": "right"}),
+                ("Valid", {"justify": "right"}),
+                ("Invalid", {"justify": "right"}),
+                ("Missing", {"justify": "right"}),
+                ("Coverage", {"justify": "right"}),
+            ])
+
+            for condition, metrics in sorted(coverage.items()):
+                if not isinstance(metrics, dict):
+                    continue
+
+                coverage_table.add_row(
+                    str(condition),
+                    cell(metrics.get("scheduled")),
+                    cell(metrics.get("valid")),
+                    cell(metrics.get("invalid")),
+                    cell(metrics.get("missing")),
+                    percentage(metrics.get("valid_coverage")),
+                )
+
+            details.append(
+                section("Condition coverage", coverage_table)
+            )
+
+        # Task-level results are particularly important when the
+        # number of contributing tasks is below the inference threshold.
+        per_task = result.get("per_task", [])
+        if isinstance(per_task, list) and per_task:
+            task_table = make_table([
+                ("Task", {"style": "bold", "overflow": "fold"}),
+                ("Effect", {"justify": "right"}),
+                ("Matched pairs", {"justify": "right"}),
+            ])
+
+            for item in per_task:
+                if not isinstance(item, dict):
+                    continue
+
+                task_table.add_row(
+                    cell(item.get("task_id")),
+                    cell(effect(item.get("effect_pp"))),
+                    cell(item.get("matched_pairs")),
+                )
+
+            details.append(section("Per-task results", task_table))
+
+        panels.append(
+            section(
+                name.replace("_", " ").title(),
+                Group(*details),
+            )
+        )
+
+    if not panels:
+        return section(
+            "Statistical comparison",
+            Text("No comparison results are available.", style="dim"),
+        )
+
+    method = comparison.get("method", "Unknown")
+    resamples = comparison.get("bootstrap_resamples", "N/A")
+
+    return section(
+        "Statistical comparison",
+        Group(
+            Text(
+                f"Method: {method} · "
+                f"Confidence: 95% · "
+                f"Bootstrap resamples: {resamples}",
+                style="dim",
+            ),
+            Text("Tasks are equally weighted.", style="dim"),
+            *panels,
+        ),
+    )
+
 # ------------------------------------------------------------
 # Artifact inventory
 # ------------------------------------------------------------
@@ -589,6 +776,7 @@ def display_experiment_artifacts(
     experiment_id,
     console=None,
     full=False,
+    summary_only=False,
 ):
     console = console or Console()
 
@@ -654,6 +842,7 @@ def display_experiment_artifacts(
             inner,
         ),
         section("Condition summary", build_condition_summary(experiment)),
+        build_statistical_comparison_panel(experiment),
     ]
 
     if experiment_type == "suite":
@@ -679,6 +868,9 @@ def display_experiment_artifacts(
             padding=(1, 2),
         )
     )
+
+    if summary_only:
+        return experiment
 
     runs = experiment.get("runs", [])
     if not isinstance(runs, list):

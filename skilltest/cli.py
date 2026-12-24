@@ -263,6 +263,11 @@ def _main():
         action="store_true",
         help="Show full artifact details",
     )
+    show_parser.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="Show the experiment audit without individual run details",
+    )
 
     export_parser = reports_subparsers.add_parser(
         "export",
@@ -307,7 +312,10 @@ def _main():
 
     if args.command == "reports":
         if args.reports_command == "list":
-            reports = discover_reports(args.runs_dir)
+            reports = filter_reports(
+                discover_reports(args.runs_dir),
+                report_type=args.report_type,
+            )
 
             reports = [
                 report for report in reports
@@ -391,6 +399,7 @@ def _main():
                         runs_dir=args.runs_dir,
                         experiment_id=report["id"],
                         full=args.full,
+                        summary_only=args.summary_only,
                     )
                 else:
                     display_run_artifacts(

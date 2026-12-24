@@ -21,6 +21,7 @@ from skilltest.artifact_report import (
     display_experiment_artifacts,
     build_experiment_overview,
     build_task_summary,
+    build_statistical_comparison_panel,
 )
 
 def render_table(table):
@@ -292,3 +293,203 @@ def test_build_task_summary_handles_malformed_data():
     })
 
     assert table is not None
+
+def make_statistical_comparison(status="available"):
+    return {
+        "schema_version": 1,
+        "status": status,
+        "method": "hierarchical_paired_bootstrap",
+        "confidence_level": 0.95,
+        "bootstrap_resamples": 10_000,
+        "unavailable_reason": None,
+        "comparisons": {
+            "skill_vs_control": {
+                "priority": "primary",
+                "comparator": "control",
+                "effect_pp": 15.0,
+                "ci_lower_pp": 5.0,
+                "ci_upper_pp": 25.0,
+                "verdict": "helped",
+                "inference_status": "estimated",
+                "contributing_tasks": 12,
+                "matched_pairs": 96,
+                "scheduled_pairs": 96,
+                "excluded_pairs": 0,
+                "pair_coverage": 1.0,
+                "exclusions_by_reason": {},
+                "condition_coverage": {
+                    "skill": {
+                        "scheduled": 96,
+                        "valid": 96,
+                        "invalid": 0,
+                        "missing": 0,
+                        "valid_coverage": 1.0,
+                    },
+                    "control": {
+                        "scheduled": 96,
+                        "valid": 96,
+                        "invalid": 0,
+                        "missing": 0,
+                        "valid_coverage": 1.0,
+                    },
+                },
+                "per_task": [],
+            },
+        },
+    }
+
+
+def test_statistical_comparison_panel_renders_available_results(monkeypatch):
+    from skilltest import artifact_report
+
+    monkeypatch.setattr(
+        artifact_report,
+        "calculate_statistical_comparison",
+        lambda experiment: make_statistical_comparison(),
+    )
+
+    panel = build_statistical_comparison_panel({"task_id": "test"})
+    output = render_table(panel)
+
+    assert "Statistical comparison" in output
+    assert "Skill Vs Control" in output
+    assert "15.00 pp" in output
+    assert "5.00, 25.00" in output
+    assert "Helped" in output
+    assert "96" in output
+    assert "hierarchical_paired_bootstrap" in output
+
+
+def test_statistical_comparison_panel_renders_unavailable_reason(monkeypatch):
+    from skilltest import artifact_report
+
+    result = make_statistical_comparison("unavailable")
+    result["unavailable_reason"] = "Missing repetition metadata."
+    result["comparisons"] = {}
+
+    monkeypatch.setattr(
+        artifact_report,
+        "calculate_statistical_comparison",
+        lambda experiment: result,
+    )
+
+    panel = build_statistical_comparison_panel({"task_id": "test"})
+    output = render_table(panel)
+
+    assert "Statistical comparison" in output
+    assert "Missing repetition metadata." in output
+
+
+def test_statistical_comparison_panel_renders_insufficient_tasks(monkeypatch):
+    from skilltest import artifact_report
+
+    result = make_statistical_comparison()
+    comparison = result["comparisons"]["skill_vs_control"]
+
+    comparison.update({
+        "effect_pp": 12.5,
+        "ci_lower_pp": None,
+        "ci_upper_pp": None,
+        "verdict": "inconclusive",
+        "inference_status": "insufficient_tasks",
+        "contributing_tasks": 3,
+        "per_task": [
+            {
+                "task_id": "task-a",
+                "effect_pp": 10.0,
+                "matched_pairs": 4,
+            },
+            {
+                "task_id": "task-b",
+                "effect_pp": 15.0,
+                "matched_pairs": 4,
+            },
+        ],
+    })
+
+    monkeypatch.setattr(
+        artifact_report,
+        "calculate_statistical_comparison",
+        lambda experiment: result,
+    )
+
+    panel = build_statistical_comparison_panel({"task_id": "test"})
+    output = render_table(panel)
+
+    assert "12.50 pp" in output
+    assert "N/A" in output
+    assert "insufficient_tasks" in output
+    assert "task-a" in output
+    assert "task-b" in output
+
+
+def test_statistical_comparison_panel_handles_malformed_nested_data(monkeypatch):
+    from skilltest import artifact_report
+
+    result = make_statistical_comparison()
+    result["comparisons"] = {
+        "skill_vs_control": {
+            "effect_pp": None,
+            "ci_lower_pp": None,
+            "ci_upper_pp": None,
+            "exclusions_by_reason": ["unexpected"],
+            "condition_coverage": {
+                "skill": "unexpected",
+            },
+            "per_task": [
+                "unexpected",
+                None,
+                {"task_id": "task-a", "effect_pp": 2.0},
+            ],
+        },
+    }
+
+    monkeypatch.setattr(
+        artifact_report,
+        "calculate_statistical_comparison",
+        lambda experiment: result,
+    )
+
+    panel = build_statistical_comparison_panel({"task_id": "test"})
+    output = render_table(panel)
+
+    assert "Statistical comparison" in output
+    assert "Skill Vs Control" in output
+    assert "task-a" in output
+    assert "N/A" in output
+
+def test_display_experiment_artifacts_summary_only(tmp_path):
+    from io import StringIO
+    from rich.console import Console
+
+    runs_dir = tmp_path / "runs"
+    experiment_dir = runs_dir / "experiments" / "exp-1"
+    experiment_dir.mkdir(parents=True)
+
+    experiment = {
+        "id": "exp-1",
+        "runs": [
+            {"id": "run-1"},
+        ],
+    }
+
+    (experiment_dir / "experiment.json").write_text(
+        json.dumps(experiment),
+        encoding="utf-8",
+    )
+
+    output = StringIO()
+    console = Console(file=output, width=120)
+
+    result = display_experiment_artifacts(
+        runs_dir=runs_dir,
+        experiment_id="exp-1",
+        console=console,
+        summary_only=True,
+    )
+
+    rendered = output.getvalue()
+
+    assert "SKILLTEST EXPERIMENT AUDIT" in rendered
+    assert "INDIVIDUAL RUN" not in rendered
+    assert result["id"] == "exp-1"

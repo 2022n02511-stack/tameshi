@@ -31,6 +31,7 @@ class BenchmarkRunResult:
     failure_stage: str | None = None
     evaluation_failure_category: str | None = None
     fatal_error: bool = False
+    repetition: int | None = None
 
 
 def agent_result_to_dict(result: AgentResult) -> dict:
@@ -179,6 +180,7 @@ def run_task(
     runs_dir: Path | None = None,
     condition: str = "baseline",
     context_file: Path | None = None,
+    repetition: int | None = None,
 ) -> BenchmarkRunResult:
 
     runs_dir = Path(runs_dir) if runs_dir is not None else get_default_runs_dir()
@@ -300,6 +302,7 @@ def run_task(
         failure_stage=failure_stage,
         evaluation_failure_category=evaluation_failure_category,
         fatal_error=fatal_error,
+        repetition=repetition,
     )
 
     record = {
@@ -331,6 +334,7 @@ def run_task(
         "failure_stage": failure_stage,
         "evaluation_failure_category": evaluation_failure_category,
         "fatal_error": fatal_error,
+        "repetition": repetition
     }
 
     result_file.write_text(

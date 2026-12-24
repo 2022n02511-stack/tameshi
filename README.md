@@ -145,15 +145,19 @@ Negative values are rejected.
 
 ## Experiments
 
-Tameshi supports experiments with three conditions:
+Tameshi provides a repeated experiment suite for evaluating the effect of skills and controls on AI agent performance.
+
+### Experiment conditions
+
+Each experiment can evaluate three conditions:
 
 - **Baseline:** The agent runs without an additional skill or control document.
 - **Skill:** The agent runs with the supplied skill document.
 - **Control:** The agent runs with the supplied control document.
 
-Each condition is repeated to help evaluate consistency.
+Experiments support multiple tasks and repeated trials, allowing comparisons across different task types rather than relying on a single execution.
 
-Run an experiment:
+### Run an experiment
 
 ```bash
 tameshi \
@@ -176,6 +180,119 @@ tameshi --provider groq --model YOUR_MODEL_ID \
 ```
 
 Both `--skill` and `--control` are required when using `--experiment`.
+
+Each experiment records its configuration, execution order, run identifiers, individual results, and summary artifacts. This makes experiment results auditable and reproducible.
+
+### Run a multi-task suite
+
+Tameshi can run a controlled experiment across multiple benchmark tasks using a suite directory.
+
+A suite contains one subdirectory per task:
+
+```text
+my-suite/
+├── hello_world/
+│   ├── task.json
+│   ├── setup/
+│   └── tests/
+├── buggy_calculator/
+│   ├── task.json
+│   ├── setup/
+│   └── tests/
+└── transaction_processor/
+    ├── task.json
+    ├── setup/
+    └── tests/
+```
+
+Run the suite as an experiment:
+
+```bash
+tameshi \
+  --provider groq \
+  --model YOUR_MODEL_ID \
+  --experiment \
+  --suite ./my-suite \
+  --skill path/to/SKILL.md \
+  --control path/to/control.md \
+  --repetitions 5
+```
+
+The suite loader discovers task directories and records task metadata and file hashes for experiment reproducibility.
+
+Use `--max-runs` to limit the total number of scheduled runs:
+
+```bash
+tameshi \
+  --provider groq \
+  --model YOUR_MODEL_ID \
+  --experiment \
+  --suite ./my-suite \
+  --skill path/to/SKILL.md \
+  --control path/to/control.md \
+  --max-runs 30
+```
+
+`--suite` requires `--experiment` and cannot be combined with `--task`.
+
+## Statistical comparison engine
+
+Tameshi includes a paired statistical comparison engine for analyzing experiment results.
+
+Rather than comparing unrelated aggregate success rates, it matches observations by task and repetition across experimental conditions.
+
+### Comparisons
+
+The engine performs two comparisons:
+
+- **Skill vs. Control:** The primary comparison, measuring the effect of adding the skill relative to the control condition.
+- **Skill vs. Baseline:** The secondary comparison, measuring the effect of adding the skill relative to the baseline condition.
+
+### Statistical methodology
+
+The comparison engine uses a hierarchical paired bootstrap:
+
+1. Matches valid observations by task and repetition.
+2. Calculates paired differences in end-to-end success.
+3. Resamples tasks, followed by paired repetitions within each sampled task.
+4. Calculates confidence intervals for the estimated effect.
+
+The default statistical configuration uses:
+
+- 95% confidence intervals.
+- 10,000 bootstrap resamples.
+- Tasks as the sampling unit.
+- Equal weighting across tasks.
+- Effects reported in percentage points.
+
+### Interpreting results
+
+Experiment reports include:
+
+- **Effect size:** Estimated difference in success rate, expressed in percentage points.
+- **Confidence interval:** Bootstrap interval around the estimated effect.
+- **Verdict:** Statistical interpretation of the comparison.
+- **Matched pairs:** Number of valid task-repetition pairs.
+- **Pair coverage:** Proportion of scheduled pairs successfully matched.
+- **Exclusions:** Reasons observations could not be included in the comparison.
+
+Comparisons with insufficient matched observations are reported as inconclusive. Missing or invalid observations are not silently treated as failures.
+
+The comparison verdict is based on the 95% confidence interval:
+
+- **Helped:** The entire interval is above zero.
+- **Hurt:** The entire interval is below zero.
+- **Inconclusive:** The interval includes zero, or the available observations are insufficient.
+
+At least 10 contributing tasks are required to produce an inferential confidence interval. With fewer than 10 tasks, Tameshi can report the estimated effect but does not produce an inferential confidence interval.
+
+If no valid matched pairs are available, the effect and confidence interval are unavailable.
+
+### Statistical reporting scope
+
+Statistical comparisons are calculated independently for each experiment. Tameshi does not pool unrelated experiments into a single statistical verdict.
+
+The global archive provides descriptive aggregate statistics, while individual experiment reports and exports retain their own statistical comparisons.
 
 ## Reports and archives
 
@@ -308,6 +425,16 @@ Use `--full` to include complete prompts, responses, and tool arguments:
 ```bash
 tameshi --run-details RUN_ID --full
 ```
+
+View an experiment audit without listing individual run details:
+
+```bash
+tameshi reports show EXPERIMENT_ID \
+  --type benchmark_experiment \
+  --summary-only
+```
+
+This provides a compact experiment-level view, including its configuration, condition summaries, and statistical comparison.
 
 ## Run storage
 
@@ -770,6 +897,10 @@ tameshi --help
 | `--experiment-details` | Inspect an experiment's artifacts |
 | `--run-details` | Inspect an individual run's artifacts |
 | `--full` | Include full prompts, responses, and tool arguments in artifact reports |
+| `--suite` | Directory containing multiple benchmark tasks for an experiment |
+| `--parallel` | Maximum number of concurrently executing runs |
+| `--max-runs` | Maximum total number of scheduled experiment runs |
+| `--provider-limit` | Maximum simultaneous runs for the selected provider |
 
 ## `tameshi-agents`
 
@@ -797,6 +928,13 @@ tameshi-agents --help
 | `--provider-limit` | Limit concurrent agents for a provider; can be repeated |
 | `--output` | Set an output path for configuration, comparison, or report exports |
 | `--format` | Select an orchestration report export format |
+
+For more details, see:
+
+- [Benchmarking guide](docs/benchmarking.md)
+- [Reports guide](docs/reports.md)
+- [Statistical methodology](docs/statistical-methodology.md)
+- [CLI reference](docs/cli-reference.md)
 
 # License
 
