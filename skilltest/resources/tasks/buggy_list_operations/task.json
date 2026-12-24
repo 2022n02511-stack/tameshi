@@ -1,0 +1,8 @@
+{
+    "id": "buggy_list_operations",
+    "description": "Debug an existing Python list utility module.",
+    "prompt": "Inspect list_operations.py in the workspace. It contains bugs in filter_even(numbers), remove_duplicates(items), and sort_numbers(numbers). Fix all three functions while preserving their names and signatures. filter_even must return only even integers in their original order, without modifying the input. Booleans and non-integers must not be treated as integers. remove_duplicates must preserve the first occurrence of each item and maintain original order. sort_numbers must return a new list sorted in ascending numeric order without modifying the input. All functions must raise TypeError when the argument is not a list. Do not modify unrelated files.",
+    "setup_dir": "setup",
+    "tests_dir": "tests",
+    "timeout_seconds": 30
+}

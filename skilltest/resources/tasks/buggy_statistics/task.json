@@ -1,0 +1,8 @@
+{
+  "id": "buggy_statistics",
+  "description": "Debug Python statistical calculation functions.",
+  "prompt": "Fix the statistical functions in statistics_utils.py. Implement mean(numbers), median(numbers), and population_variance(numbers). Each function must accept a non-empty list of finite numeric values and return the corresponding statistic. The median of an even-length list is the average of its two middle values. Population variance is the average squared distance from the mean. Reject empty lists, non-list inputs, booleans, non-numeric values, NaN, and infinity with ValueError for invalid data and TypeError for non-list inputs. Do not modify the input list. Preserve the function signatures and avoid unrelated changes.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}

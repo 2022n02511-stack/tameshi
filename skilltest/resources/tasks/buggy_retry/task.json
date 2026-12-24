@@ -1,0 +1,8 @@
+{
+  "id": "buggy_retry",
+  "description": "Debug a Python retry utility.",
+  "prompt": "Fix retry_call(function, max_attempts=3, exceptions=(Exception,)) in retry_utils.py. Call the supplied function until it succeeds or the maximum number of attempts is reached. Return its result immediately on success. Retry only exceptions matching the exceptions argument. If the final attempt raises a matching exception, re-raise that exception. Exceptions outside the specified types must propagate immediately without retrying. max_attempts must be a positive integer; reject booleans and other types with TypeError, and values below one with ValueError. Do not swallow exceptions or make additional calls beyond the configured limit. Preserve the function signature.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}

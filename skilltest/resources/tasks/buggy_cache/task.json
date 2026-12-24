@@ -1,0 +1,8 @@
+{
+  "id": "buggy_cache",
+  "description": "Debug a Python in-memory cache with expiration and invalidation.",
+  "prompt": "Fix the TTLCache class in cache_utils.py. The constructor accepts ttl_seconds and an optional clock callable. set(key, value) must store a value with an expiration time based on the clock. get(key, default=None) must return the cached value while it is valid, or default when the key is missing or expired. An expired entry must be removed. Cached None values must be distinguishable from missing entries. delete(key) must remove one entry and return True if it existed or False otherwise. clear() must remove all entries. Expiration occurs when the current time reaches the expiration time. Preserve the existing method signatures and do not use real sleeps in tests.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}

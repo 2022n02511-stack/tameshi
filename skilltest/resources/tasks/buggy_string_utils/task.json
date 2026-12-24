@@ -1,0 +1,8 @@
+{
+    "id": "buggy_string_utils",
+    "description": "Debug an existing Python string utility module.",
+    "prompt": "Inspect string_utils.py in the workspace. It contains bugs in reverse_text(text), is_palindrome(text), and normalize_text(text). Fix all three functions while preserving their names and signatures. reverse_text must return the characters in reverse order. is_palindrome must compare text without regard to capitalization or whitespace, returning True for palindromes and False otherwise. normalize_text must strip leading and trailing whitespace, collapse consecutive internal whitespace into a single space, and convert text to lowercase. All functions must accept strings and raise TypeError for non-string inputs. Do not modify unrelated files.",
+    "setup_dir": "setup",
+    "tests_dir": "tests",
+    "timeout_seconds": 30
+}

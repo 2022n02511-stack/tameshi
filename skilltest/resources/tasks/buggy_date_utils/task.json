@@ -1,0 +1,8 @@
+{
+  "id": "buggy_date_utils",
+  "description": "Debug Python date utility functions.",
+  "prompt": "Fix the functions in date_utils.py. Implement parse_date(value) to parse a string in strict YYYY-MM-DD format into a datetime.date object. Reject non-string values with TypeError and invalid dates or incorrectly formatted strings with ValueError. Implement days_between(start, end) to return the absolute number of calendar days between two date objects; reject non-date values with TypeError. Implement add_days(value, days) to return a date shifted by the given integer number of days; reject non-date values and non-integer day counts with TypeError, and reject booleans as day counts. Do not mutate inputs. Preserve function signatures and avoid unrelated changes.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}

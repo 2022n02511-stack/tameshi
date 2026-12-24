@@ -1,0 +1,8 @@
+{
+  "id": "buggy_validator",
+  "description": "Debug Python data validation functions.",
+  "prompt": "Fix the validation functions in validator.py. Implement validate_user(data) to validate a user dictionary. A valid user must have a non-empty string name, an integer age between 0 and 120 inclusive, and a non-empty string email containing exactly one @ with non-empty text on both sides. Return (True, []) when valid. Otherwise return (False, errors), where errors is a list of descriptive messages identifying every invalid or missing field. The function must reject non-dictionary input with TypeError. Do not modify the input dictionary or unrelated files. Preserve the existing function signature.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}

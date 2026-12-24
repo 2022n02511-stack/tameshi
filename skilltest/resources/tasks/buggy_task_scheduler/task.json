@@ -1,0 +1,8 @@
+{
+  "id": "buggy_task_scheduler",
+  "description": "Debug a Python task scheduler that orders tasks by dependencies.",
+  "prompt": "Fix schedule_tasks(tasks, dependencies) in task_scheduler.py. Return a list of tasks in a valid execution order, ensuring every dependency appears before the task that depends on it. The tasks argument is a list of unique task identifiers. The dependencies argument is a dictionary mapping task identifiers to lists of prerequisite task identifiers. Tasks without an entry in dependencies have no prerequisites. Preserve the original order of tasks whenever multiple tasks are simultaneously eligible to run. Reject duplicate task identifiers, unknown tasks, and circular dependencies with ValueError. Reject invalid argument types with TypeError. Do not modify either input. Preserve the function signature.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}

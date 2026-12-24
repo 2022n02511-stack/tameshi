@@ -1,0 +1,8 @@
+{
+  "id": "buggy_dictionary_utils",
+  "description": "Debug Python dictionary utility functions.",
+  "prompt": "Fix the dictionary utility functions in dictionary_utils.py. Implement get_nested(data, keys, default=None) to retrieve a value from nested dictionaries using a sequence of keys, returning default when a key or intermediate dictionary is missing. Implement merge_dicts(first, second) to return a new dictionary containing the entries from both dictionaries, with values from second taking precedence for duplicate keys. Neither function may modify its input dictionaries. Preserve the existing function signatures and avoid unrelated changes.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}

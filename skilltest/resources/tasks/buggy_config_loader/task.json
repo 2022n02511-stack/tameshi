@@ -1,0 +1,8 @@
+{
+  "id": "buggy_config_loader",
+  "description": "Debug a Python configuration loader with environment-variable overrides.",
+  "prompt": "Fix load_config(defaults, environ=None) in config_loader.py. Return a new dictionary based on the supplied defaults. For each default key, check for an environment variable named APP_ followed by the key converted to uppercase. If present, use its value as an override, converting it to the same type as the default. Support string, integer, float, and boolean defaults. Boolean environment values are case-insensitive: true, 1, yes, and on mean True; false, 0, no, and off mean False. Invalid conversions must raise ValueError. If environ is omitted, use the process environment. Ignore unrelated environment variables. Reject non-dictionary defaults or environ arguments with TypeError. Do not modify the supplied dictionaries. Preserve the function signature.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}

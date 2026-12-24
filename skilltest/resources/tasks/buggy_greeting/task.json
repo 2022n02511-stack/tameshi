@@ -1,0 +1,8 @@
+{
+    "id": "buggy_greeting",
+    "description": "Debug an existing Python greeting utility.",
+    "prompt": "Inspect greeting.py in the workspace. It contains bugs in its greet(name='world') function. Fix the implementation while preserving its function name and signature. The function must return 'Hello, {name}!' with leading and trailing whitespace removed from the supplied name. If the name is empty or contains only whitespace, use 'world'. Preserve the capitalization and contents of non-empty names. Raise TypeError when name is not a string. Do not modify unrelated files.",
+    "setup_dir": "setup",
+    "tests_dir": "tests",
+    "timeout_seconds": 30
+}

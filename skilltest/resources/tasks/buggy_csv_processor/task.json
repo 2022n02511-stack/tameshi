@@ -1,0 +1,8 @@
+{
+  "id": "buggy_csv_processor",
+  "description": "Debug a Python CSV processing utility.",
+  "prompt": "Fix the read_csv_records(path) function in csv_processor.py. Read a UTF-8 CSV file whose first row contains column names. Return a list of dictionaries, one per data row, mapping each column name to its corresponding field. Use Python's standard CSV handling so quoted fields and commas inside quoted fields work correctly. Skip completely blank rows. Reject rows with more or fewer fields than the header by raising ValueError identifying the physical line number. An empty file should return an empty list. Preserve field values as strings, preserve the input file, and let file-related errors propagate. Preserve the function signature and avoid unrelated changes.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}

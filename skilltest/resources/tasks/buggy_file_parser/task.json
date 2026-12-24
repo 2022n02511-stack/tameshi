@@ -1,0 +1,8 @@
+{
+  "id": "buggy_file_parser",
+  "description": "Debug a Python parser for simple key-value configuration files.",
+  "prompt": "Fix the parse_config(path) function in file_parser.py. It must read a UTF-8 text file containing key-value entries in the form key=value. Ignore blank lines and lines whose first non-whitespace character is #. Trim whitespace around keys and values, split each entry only at its first equals sign, and allow empty values. If a non-comment, non-blank line has no equals sign or has an empty key, raise ValueError identifying the line number. If a key occurs more than once, the last value takes precedence. Let file-related errors propagate normally. Preserve the function signature and do not modify the input file.",
+  "setup_dir": "setup",
+  "tests_dir": "tests",
+  "timeout_seconds": 30
+}
