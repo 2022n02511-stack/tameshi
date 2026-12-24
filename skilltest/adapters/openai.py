@@ -2,7 +2,10 @@
 import json
 import os
 from time import perf_counter
-
+from skilltest.adapters.rate_limit import (
+    RequestRateLimiter,
+    get_provider_rate_limiter,
+)
 from openai import (
     OpenAI,
     APITimeoutError,
@@ -87,6 +90,7 @@ class OpenAIAdapter:
         model: str = "gpt-4o-mini",
         max_tool_calls: int = 10,
         tool_profile: str = "full",
+        rate_limiter: RequestRateLimiter | None = None,
     ):
         if (
             isinstance(max_tool_calls, bool)
@@ -107,12 +111,21 @@ class OpenAIAdapter:
             max_retries=0,
         )
         self.model = model
+        self.rate_limiter = (
+            rate_limiter
+            if rate_limiter is not None
+            else get_provider_rate_limiter("openai")
+        )
         self.max_tool_calls = max_tool_calls
         self.tool_profile = tool_profile
         self.tool_definitions = get_tool_definitions(tool_profile)
         self.valid_tool_names = {
             tool["name"] for tool in self.tool_definitions
         }
+
+    def _create_completion(self, **kwargs):
+        self.rate_limiter.wait()
+        return self.client.chat.completions.create(**kwargs)
 
     def list_models(self) -> list[str]:
         """Return models available through this OpenAI account."""
@@ -138,7 +151,7 @@ class OpenAIAdapter:
 
             while tool_calls_used < self.max_tool_calls:
                 response = retry_api_call(
-                    lambda: self.client.chat.completions.create(
+                    lambda: self._create_completion(
                         model=self.model,
                         messages=messages,
                         tools=convert_tools_to_openai(self.tool_definitions),
@@ -273,7 +286,7 @@ class OpenAIAdapter:
             })
 
             final_response = retry_api_call(
-                lambda: self.client.chat.completions.create(
+                lambda: self._create_completion(
                     model=self.model,
                     messages=messages,
                 ),

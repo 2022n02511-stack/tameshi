@@ -358,3 +358,62 @@ def test_malformed_retry_after_ms_falls_back_to_retry_after():
     )
 
     assert get_retry_after(error) == 4.0
+
+def test_before_attempt_runs_before_api_call():
+    events = []
+
+    result = retry_api_call(
+        lambda: events.append("call") or "success",
+        should_retry=lambda error: False,
+        before_attempt=lambda: events.append("before"),
+    )
+
+    assert result == "success"
+    assert events == ["before", "call"]
+
+
+def test_before_attempt_runs_for_every_retry():
+    attempts = 0
+    pacing_calls = []
+
+    def flaky_call():
+        nonlocal attempts
+        attempts += 1
+
+        if attempts < 3:
+            raise RuntimeError("temporary failure")
+
+        return "success"
+
+    with patch("skilltest.adapters.retry.time.sleep"):
+        result = retry_api_call(
+            flaky_call,
+            should_retry=lambda error: True,
+            before_attempt=lambda: pacing_calls.append("paced"),
+            max_retries=3,
+        )
+
+    assert result == "success"
+    assert attempts == 3
+    assert len(pacing_calls) == 3
+
+
+def test_before_attempt_error_is_not_retried():
+    attempts = 0
+
+    def failing_callback():
+        raise RuntimeError("pacing failure")
+
+    def api_call():
+        nonlocal attempts
+        attempts += 1
+        return "success"
+
+    with pytest.raises(RuntimeError, match="pacing failure"):
+        retry_api_call(
+            api_call,
+            should_retry=lambda error: True,
+            before_attempt=failing_callback,
+        )
+
+    assert attempts == 0
